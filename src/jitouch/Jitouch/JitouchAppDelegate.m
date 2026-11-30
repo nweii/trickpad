@@ -300,6 +300,18 @@ static NSArray *fallbackToolDirectories(void) {
              [home stringByAppendingPathComponent:@"bin"]];
 }
 
+// The first executable named tool in fallbackToolDirectories(), or nil. A
+// non-interactive login shell skips ~/.zshrc, where installers such as Claude
+// Code's and npm's commonly add their bin folder to PATH.
+static NSString *fallbackToolPath(NSString *tool) {
+    for (NSString *dir in fallbackToolDirectories()) {
+        NSString *candidate = [dir stringByAppendingPathComponent:tool];
+        if ([[NSFileManager defaultManager] isExecutableFileAtPath:candidate])
+            return candidate;
+    }
+    return nil;
+}
+
 // A launchd-started GUI app does not inherit SHELL or the user's PATH, so the
 // login shell is read from the account record.
 static NSString *loginShellPath(void) {
@@ -709,6 +721,10 @@ static BOOL runLaunchctl(NSArray *arguments) {
 
 - (void)openDocs:(id)sender {
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://thirdwind.fyi/trickpad/docs"]];
+}
+
+- (void)openAgentDocs:(id)sender {
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://thirdwind.fyi/trickpad/docs#configure-with-an-agent"]];
 }
 
 - (void)openAccessibilitySettings:(id)sender {
@@ -1749,6 +1765,8 @@ static NSArray *agentCandidates(void) {
         NSMutableArray *entries = [NSMutableArray array];
         for (NSArray *pair in agentCandidates()) {
             NSString *path = [paths objectForKey:pair[1]];
+            if ([path length] == 0)
+                path = fallbackToolPath(pair[1]);
             if ([path length] > 0)
                 [entries addObject:@[pair[0], path]];
         }
@@ -1831,7 +1849,7 @@ static NSArray *agentCandidates(void) {
         NSMenuItem *hint = [menu addItemWithTitle:@"Edit Settings..." action:@selector(preferences:) keyEquivalent:@""];
         [hint setTarget:self];
 
-        NSMenuItem *docs = [menu addItemWithTitle:@"Read the Setup Guide" action:@selector(about:) keyEquivalent:@""];
+        NSMenuItem *docs = [menu addItemWithTitle:@"Read the Setup Guide" action:@selector(openAgentDocs:) keyEquivalent:@""];
         [docs setTarget:self];
     }
 }
