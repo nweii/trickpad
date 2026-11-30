@@ -18,7 +18,7 @@ if [[ "${1:-}" == "--dev" ]]; then
   BUNDLE_ID="fyi.thirdwind.trickpad.dev"
 fi
 
-APP_VERSION="0.14.2"
+APP_VERSION="0.14.3-dev"
 APP_BUILD_NUMBER="26"
 # Sparkle offers a build only when its number exceeds the installed one, and
 # Dev builds come from any commit at any time, so each numbers itself by the
