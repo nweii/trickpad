@@ -12,7 +12,9 @@
 
 # Changelog
 
-## Unreleased
+## 0.14.2
+
+Released 2026-11-30.
 
 ### Added
 
@@ -21,6 +23,12 @@
 ### Changed
 
 - Group **Manage with Agent** into **Apps** and **Terminal** sections.
+
+### Fixed
+
+- Fix a crash at startup when Trickpad is opened from a terminal that sets `DYLD_LIBRARY_PATH`.
+- List terminal coding agents under **Manage with Agent** when they are installed in a folder the login shell does not search.
+- Open the "Configure with an agent" section of the documentation from **Read the Setup Guide**, instead of the product homepage.
 
 ## 0.14.1
 
