@@ -59,4 +59,10 @@
     }
 }
 
+- (void)cancelAll {
+    @synchronized (self) {
+        [_pendingTokens removeAllObjects];
+    }
+}
+
 @end

@@ -498,7 +498,7 @@ static void turnOffCharacters() {
 }
 
 void turnOffGestures() {
-    cancelPendingGestureSequences();
+    cancelPendingGestureActions();
     turnOffTrackpad();
     turnOffMagicMouse();
     turnOffCharacters();
@@ -1279,7 +1279,8 @@ static MGSequenceDispatcher *sequenceDispatcher(void) {
     return dispatcher;
 }
 
-void cancelPendingGestureSequences(void) {
+void cancelPendingGestureActions(void) {
+    [deferredGestureDispatcher() cancelAll];
     [sequenceDispatcher() cancelAll];
     MGCancelRunningMenuSteps();
 }
@@ -5973,7 +5974,7 @@ int eventTapTries = 0;
 
 - (void)reload {
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Reloading gestures.");
-    cancelPendingGestureSequences();
+    cancelPendingGestureActions();
     turnOffMagicMouse();
     turnOffTrackpad();
     [multitouchDevices rebuild];
