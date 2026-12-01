@@ -12,6 +12,12 @@
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Show keys in the binding list as macOS symbols, such as ⌘↩ and ⌥⌫.
+
 ## 0.14.2
 
 Released 2026-11-30.

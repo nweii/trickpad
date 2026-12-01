@@ -4,6 +4,8 @@
 //
 //  Copyright 2026 Nathan Cheng. All rights reserved.
 //
+//  Parses gesture settings and formats configured bindings for display.
+//
 
 #import "Config.h"
 #import <Carbon/Carbon.h>
@@ -1246,7 +1248,21 @@ static NSDictionary *parseSequence(NSString *rawValue, NSString **outProblem) {
               @"Enable": @YES };
 }
 
-+ (NSString *)keystrokeDisplayNameForBinding:(NSDictionary *)binding {
+static NSString *menuKeySymbol(NSString *keyName) {
+    static NSDictionary *symbols;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        symbols = [@{
+            @"Return": @"↩", @"Keypad Enter": @"⌤", @"Delete": @"⌫", @"Forward Delete": @"⌦",
+            @"Escape": @"⎋", @"Tab": @"⇥", @"Backslash": @"\\",
+            @"Left": @"←", @"Right": @"→", @"Up": @"↑", @"Down": @"↓",
+            @"Home": @"↖", @"End": @"↘", @"Page Up": @"⇞", @"Page Down": @"⇟",
+        } retain];
+    });
+    return symbols[keyName] ?: keyName;
+}
+
+static NSString *keystrokeDisplayName(NSDictionary *binding, BOOL forMenu) {
     NSUInteger flags = [[binding objectForKey:@"ModifierFlags"] unsignedIntegerValue];
     BOOL hasKey = [binding objectForKey:@"HasKey"] == nil ||
         [[binding objectForKey:@"HasKey"] boolValue];
@@ -1254,43 +1270,30 @@ static NSDictionary *parseSequence(NSString *rawValue, NSString **outProblem) {
     if (hasKey && [key length] == 0)
         key = [NSString stringWithFormat:@"Key %@", [binding objectForKey:@"KeyCode"] ?: @"?"];
     NSDictionary *sides = [binding objectForKey:@"ExplicitModifierSides"];
-    if ([sides count] == 0) {
-        NSMutableString *out = [NSMutableString string];
-        if (flags & kCGEventFlagMaskSecondaryFn) {
-            [out appendString:@"Fn"];
-            if ((flags & (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
-                          kCGEventFlagMaskShift | kCGEventFlagMaskCommand)) || hasKey)
-                [out appendString:@"+"];
-        }
-        if (flags & kCGEventFlagMaskControl)   [out appendString:@"⌃"];
-        if (flags & kCGEventFlagMaskAlternate) [out appendString:@"⌥"];
-        if (flags & kCGEventFlagMaskShift)     [out appendString:@"⇧"];
-        if (flags & kCGEventFlagMaskCommand)   [out appendString:@"⌘"];
-        if (hasKey)
-            [out appendString:key];
-        return out;
-    }
-
+    BOOL sided = [sides count] > 0;
     NSMutableArray *parts = [NSMutableArray array];
     if (flags & kCGEventFlagMaskSecondaryFn)
-        [parts addObject:@"Fn"];
-    NSArray *modifiers = @[
-        @[@"control", @"Control", @(kCGEventFlagMaskControl),
-          @(NX_DEVICELCTLKEYMASK), @(NX_DEVICERCTLKEYMASK)],
-        @[@"option", @"Option", @(kCGEventFlagMaskAlternate),
-          @(NX_DEVICELALTKEYMASK), @(NX_DEVICERALTKEYMASK)],
-        @[@"shift", @"Shift", @(kCGEventFlagMaskShift),
-          @(NX_DEVICELSHIFTKEYMASK), @(NX_DEVICERSHIFTKEYMASK)],
-        @[@"command", @"Command", @(kCGEventFlagMaskCommand),
-          @(NX_DEVICELCMDKEYMASK), @(NX_DEVICERCMDKEYMASK)],
-    ];
-    for (NSArray *modifier in modifiers) {
-        if (!(flags & [[modifier objectAtIndex:2] unsignedIntegerValue]))
+        [parts addObject:forMenu ? @"fn" : @"Fn"];
+    static const struct {
+        NSString *family;
+        NSString *symbol;
+        NSUInteger flag, left, right;
+    } modifiers[] = {
+        {@"control", @"⌃", kCGEventFlagMaskControl, NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK},
+        {@"option",  @"⌥", kCGEventFlagMaskAlternate, NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK},
+        {@"shift",   @"⇧", kCGEventFlagMaskShift, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK},
+        {@"command", @"⌘", kCGEventFlagMaskCommand, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK},
+    };
+    for (NSUInteger i = 0; i < sizeof(modifiers) / sizeof(modifiers[0]); i++) {
+        if (!(flags & modifiers[i].flag))
             continue;
-        NSString *side = [sides objectForKey:[modifier objectAtIndex:0]];
-        NSString *name = [modifier objectAtIndex:1];
-        BOOL hasBothSides = (flags & [[modifier objectAtIndex:3] unsignedIntegerValue]) &&
-            (flags & [[modifier objectAtIndex:4] unsignedIntegerValue]);
+        if (!sided) {
+            [parts addObject:modifiers[i].symbol];
+            continue;
+        }
+        NSString *side = sides[modifiers[i].family];
+        NSString *name = forMenu ? modifiers[i].symbol : [modifiers[i].family capitalizedString];
+        BOOL hasBothSides = (flags & modifiers[i].left) && (flags & modifiers[i].right);
         if (hasBothSides || [side isEqualToString:@"both"]) {
             [parts addObject:[NSString stringWithFormat:@"Left %@", name]];
             [parts addObject:[NSString stringWithFormat:@"Right %@", name]];
@@ -1300,8 +1303,18 @@ static NSDictionary *parseSequence(NSString *rawValue, NSString **outProblem) {
         }
     }
     if (hasKey)
-        [parts addObject:key];
-    return [parts componentsJoinedByString:@" + "];
+        [parts addObject:forMenu ? menuKeySymbol(key) : key];
+    if (!forMenu && !sided && (flags & kCGEventFlagMaskSecondaryFn) && [parts count] > 1)
+        [parts insertObject:@"+" atIndex:1];
+    return [parts componentsJoinedByString:sided ? @" + " : @""];
+}
+
++ (NSString *)keystrokeDisplayNameForBinding:(NSDictionary *)binding {
+    return keystrokeDisplayName(binding, YES);
+}
+
++ (NSString *)keystrokeLogDescriptionForBinding:(NSDictionary *)binding {
+    return keystrokeDisplayName(binding, NO);
 }
 
 #pragma mark - File loading
