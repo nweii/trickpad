@@ -371,10 +371,13 @@ static NSString *gestureKeyByRemovingFunctionQualifier(NSString *key,
 }
 
 + (NSString *)canonicalGestureName:(NSString *)raw inSlugs:(NSDictionary *)slugs {
+    NSString *base = [self baseGestureNameFromFunctionQualifiedName:raw];
     for (NSString *slug in slugs) {
         NSArray *engineNames = [slugs objectForKey:slug];
-        if ([engineNames containsObject:raw])
-            return [engineNames firstObject];
+        if ([engineNames containsObject:base]) {
+            NSString *name = [engineNames firstObject];
+            return [base isEqualToString:raw] ? name : [self functionQualifiedGestureName:name];
+        }
     }
     return raw;
 }

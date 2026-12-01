@@ -212,6 +212,7 @@ clang \
   "$ROOT/src/main.m" \
   "$ROOT/src/ApplicationScopeCache.m" \
   "$ROOT/src/BindingFeedback.m" \
+  "$ROOT/src/BindingMapping.m" \
   "$ROOT/src/Config.m" \
   "$ROOT/src/ContactTapRecognizer.m" \
   "$ROOT/src/DeferredGestureDispatcher.m" \
