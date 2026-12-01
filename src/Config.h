@@ -91,7 +91,8 @@
 + (NSString *)canonicalSlug:(NSString *)slug inSlugs:(NSDictionary *)slugs;
 
 // Returns the first engine name for the public slug containing raw, so aliases
-// can be presented as one configured gesture.
+// can be presented as one configured gesture. A Fn-qualified name keeps its
+// qualifier.
 + (NSString *)canonicalGestureName:(NSString *)raw inSlugs:(NSDictionary *)slugs;
 
 // The directionless family name a directional swipe falls back to at dispatch

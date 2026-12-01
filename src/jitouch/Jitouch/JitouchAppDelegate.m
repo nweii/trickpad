@@ -16,6 +16,7 @@
 #import <CoreFoundation/CFPreferences.h>
 #import "SystemPreferences.h"
 #import "Config.h"
+#import "BindingMapping.h"
 #import "GestureFeedback.h"
 #import "SystemGestureClaims.h"
 #import "KeyUtility.h"
@@ -876,9 +877,10 @@ static BOOL runLaunchctl(NSArray *arguments) {
         }
     }
 
-    // Each device's live bindings in file order. A row's Key is everything
-    // that decides what the user reads and what fires, so two devices' rows
-    // with equal keys are one binding the user wrote twice.
+    // Each device's live bindings in file order. A row's Key is the gesture
+    // and its whole mapping, so two devices' rows with equal keys are one
+    // binding the user wrote twice. The displayed action abbreviates, so it
+    // cannot serve as the key.
     NSMutableArray *deviceRows = [NSMutableArray array];
     for (NSArray *pair in sources) {
         NSMutableArray *lines = [NSMutableArray array];
@@ -920,7 +922,7 @@ static BOOL runLaunchctl(NSArray *arguments) {
                     // app that opens it.
                     @"Detail": [action isEqualToString:fires] ? @"" : url,
                     @"Comment": comment ?: @"",
-                    @"Key": [NSString stringWithFormat:@"%@\n%@\n%@", gestureLabel, fires, url],
+                    @"Key": @[gestureLabel, MGBindingMapping(g)],
                 } atIndex:0];
             }
             [lines addObjectsFromArray:appLines];
