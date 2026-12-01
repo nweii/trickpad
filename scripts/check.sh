@@ -94,7 +94,7 @@ run_system_gesture_check() {
   "$SYSTEM_GESTURE_OUT"
 }
 
-run_compiled_check config run_config_check "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/ConfigCheck.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
+run_compiled_check config run_config_check "${OBJC_FLAGS[@]}" -DCFPreferencesCopyAppValue=TrickpadCheckPreferenceValue -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/ConfigCheck.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
 run_compiled_check key-event run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices "$ROOT/src/KeyEventSequence.m" "$ROOT/src/KeyEventSequenceCheck.m"
 run_compiled_check held-modifier run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldModifierLifecycleCheck.m"
 run_compiled_check held-keystroke run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycleCheck.m"

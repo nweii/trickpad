@@ -17,26 +17,33 @@
 @interface ConfigResult ()
 @property(nonatomic, readwrite, retain) NSDictionary *settings;
 @property(nonatomic, readwrite, retain) NSArray *diagnostics;
-@property(nonatomic, readwrite, retain) NSDictionary *sourceComments;
+@property(nonatomic, readwrite, retain) NSDictionary *sources;
 @end
 
 @implementation ConfigResult
 
 @synthesize settings = _settings;
 @synthesize diagnostics = _diagnostics;
-@synthesize sourceComments = _sourceComments;
+@synthesize sources = _sources;
+
+- (NSDictionary *)sourceForDevice:(NSString *)device
+                      application:(NSString *)application
+                          gesture:(NSString *)gesture {
+    return [[[_sources objectForKey:device] objectForKey:application]
+        objectForKey:gesture];
+}
 
 - (NSString *)commentForDevice:(NSString *)device
                    application:(NSString *)application
                        gesture:(NSString *)gesture {
-    return [[[_sourceComments objectForKey:device] objectForKey:application]
-        objectForKey:gesture];
+    return [[self sourceForDevice:device application:application gesture:gesture]
+        objectForKey:@"Comment"];
 }
 
 - (void)dealloc {
     [_settings release];
     [_diagnostics release];
-    [_sourceComments release];
+    [_sources release];
     [super dealloc];
 }
 
@@ -46,8 +53,8 @@
 // agents may use different names for the same value.
 
 @interface Config ()
-+ (NSDictionary *)settingsFromLegacyText:(NSString *)text
-                              diagnostics:(NSMutableArray *)diagnostics;
++ (NSDictionary *)settingsFromLegacyLines:(NSArray *)lines
+                               diagnostics:(NSMutableArray *)diagnostics;
 @end
 
 @implementation Config
@@ -254,6 +261,9 @@
 // multiset, which ConfigCheck asserts, so a bag matching exactly one slug
 // resolves to it; anything still ambiguous or matching nothing returns nil.
 + (NSString *)canonicalSlug:(NSString *)slug inSlugs:(NSDictionary *)slugs {
+    if ([slugs objectForKey:slug] != nil)
+        return slug;
+
     NSString *area = [Config canonicalAreaClickSlug:slug inSlugs:slugs];
     if (area != nil)
         return area;
@@ -323,24 +333,45 @@ static NSUInteger maximumFingerCountInSlugs(NSDictionary *slugs) {
     return maximum;
 }
 
+static NSString *quotedConfigString(NSString *value);
+
 static NSString *gestureNameProblem(NSString *key, NSString *device,
-                                    NSDictionary *slugs) {
+                                    NSDictionary *slugs, NSString *application) {
+    BOOL shared = [device isEqualToString:@"shared"];
     BOOL mouse = [device isEqualToString:@"mouse"];
-    NSDictionary *otherSlugs = mouse
-        ? [Config trackpadGestureSlugs] : [Config mouseGestureSlugs];
-    NSString *otherName = [otherSlugs objectForKey:key] == nil
-        ? [Config canonicalSlug:key inSlugs:otherSlugs] : key;
     NSMutableArray *reasons = [NSMutableArray array];
-    if (otherName != nil) {
-        NSString *otherDevice = mouse ? @"Trackpad" : @"Magic Mouse";
-        [reasons addObject:[NSString stringWithFormat:@"\"%@\" is a %@ gesture.",
-                            otherName, otherDevice]];
+    if (shared) {
+        NSString *mouseName = [Config canonicalSlug:key inSlugs:[Config mouseGestureSlugs]];
+        NSString *trackpadName = [Config canonicalSlug:key inSlugs:[Config trackpadGestureSlugs]];
+        if ((mouseName != nil) != (trackpadName != nil)) {
+            BOOL mouseOnly = mouseName != nil;
+            NSString *destination = mouseOnly ? @"MOUSE" : @"TRACKPAD";
+            if (application != nil)
+                destination = [NSString stringWithFormat:@"%@.%@", destination,
+                                quotedConfigString(application)];
+            return [NSString stringWithFormat:
+                @"%@ is a %@ gesture; move this line to [%@]",
+                mouseName ?: trackpadName, mouseOnly ? @"mouse" : @"trackpad", destination];
+        }
+    } else {
+        NSDictionary *otherSlugs = mouse
+            ? [Config trackpadGestureSlugs] : [Config mouseGestureSlugs];
+        NSString *otherName = [Config canonicalSlug:key inSlugs:otherSlugs];
+        if (otherName != nil) {
+            NSString *otherDevice = mouse ? @"Trackpad" : @"Magic Mouse";
+            [reasons addObject:[NSString stringWithFormat:@"\"%@\" is a %@ gesture.",
+                                otherName, otherDevice]];
+        }
     }
 
     NSUInteger count = fingerCountInGestureSlug(key);
     NSUInteger maximum = maximumFingerCountInSlugs(slugs);
     if (count > maximum && maximum > 0) {
-        NSString *deviceName = mouse ? @"Magic Mouse" : @"Trackpad";
+        NSString *deviceName = @"Trackpad";
+        if (shared)
+            deviceName = @"Shared";
+        else if (mouse)
+            deviceName = @"Magic Mouse";
         NSDictionary *countWords = @{
             @1: @"one", @2: @"two", @3: @"three", @4: @"four", @5: @"five",
         };
@@ -1461,9 +1492,9 @@ static void addWarning(NSMutableArray *diagnostics, NSString *message) {
 
 // Extracts trailing TOML comments once while Config owns the source. tomlc17's
 // line numbers then attach each comment to the binding parsed from that line.
-static NSArray *sourceComments(NSString *text) {
+static NSArray *sourceComments(NSArray *lines) {
     NSMutableArray *comments = [NSMutableArray array];
-    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+    for (NSString *line in lines) {
         BOOL inBasic = NO, inLiteral = NO, escaped = NO;
         NSString *comment = @"";
         for (NSUInteger i = 0; i < [line length]; i++) {
@@ -1479,10 +1510,8 @@ static NSArray *sourceComments(NSString *text) {
             } else if (c == '\'') {
                 inLiteral = YES;
             } else if (c == '#') {
-                // whitespaceAndNewlineCharacterSet: under CRLF endings each line
-                // keeps a trailing CR that whitespaceCharacterSet would preserve,
-                // and a CR appended into the reconstructed text becomes a phantom
-                // line inflating every later diagnostic's reported line number.
+                // Under CRLF endings each line keeps a trailing CR that
+                // whitespaceCharacterSet would preserve in the comment.
                 comment = [[line substringFromIndex:i + 1]
                     stringByTrimmingCharactersInSet:
                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1494,9 +1523,9 @@ static NSArray *sourceComments(NSString *text) {
     return comments;
 }
 
-// Removes parser-only comments from the engine dictionary and indexes them by
-// the same device, application, and gesture names the menu already receives.
-static NSDictionary *detachSourceComments(NSDictionary *settings) {
+// Removes parser-only source metadata from the engine dictionary and indexes
+// it by the device, application, and gesture names the menu already receives.
+static NSDictionary *detachSources(NSDictionary *settings) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     for (NSArray *pair in @[@[@"Mouse", @"MagicMouseCommands"],
                              @[@"Trackpad", @"TrackpadCommands"]]) {
@@ -1504,11 +1533,9 @@ static NSDictionary *detachSourceComments(NSDictionary *settings) {
         for (NSDictionary *application in [settings objectForKey:pair[1]]) {
             NSMutableDictionary *gestures = [NSMutableDictionary dictionary];
             for (NSMutableDictionary *binding in [application objectForKey:@"Gestures"]) {
-                NSString *comment = [binding objectForKey:@"SourceComment"];
-                if (comment != nil) {
-                    [gestures setObject:comment forKey:[binding objectForKey:@"Gesture"]];
-                    [binding removeObjectForKey:@"SourceComment"];
-                }
+                NSDictionary *source = [binding objectForKey:@"Source"];
+                [gestures setObject:source forKey:[binding objectForKey:@"Gesture"]];
+                [binding removeObjectForKey:@"Source"];
             }
             if ([gestures count] > 0)
                 [applications setObject:gestures forKey:[application objectForKey:@"Application"]];
@@ -1519,24 +1546,30 @@ static NSDictionary *detachSourceComments(NSDictionary *settings) {
     return result;
 }
 
-static void appendLegacyLine(NSMutableString *output, NSInteger *currentLine,
-                             NSInteger sourceLine, NSString *line) {
-    while (*currentLine < MAX(1, sourceLine)) {
-        [output appendString:@"\n"];
-        (*currentLine)++;
-    }
-    [output appendFormat:@"%@\n", line];
-    (*currentLine)++;
+static NSString *sourceTextAtLine(NSArray *lines, NSInteger line, NSString *fallback) {
+    if (line < 1 || (NSUInteger)line > [lines count])
+        return fallback;
+    return [[lines objectAtIndex:(NSUInteger)line - 1]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
-static void appendTOMLTable(NSMutableString *output, NSInteger *currentLine,
-                            NSString *section, NSString *application,
-                            toml_datum_t table, NSArray *comments) {
+static void appendLegacyLine(NSMutableArray *output, NSInteger sourceLine,
+                             NSString *line, NSArray *sourceLines, NSArray *comments) {
+    NSString *comment = sourceLine > 0 && (NSUInteger)sourceLine <= [comments count]
+        ? [comments objectAtIndex:(NSUInteger)sourceLine - 1] : @"";
+    [output addObject:@{@"Text": line, @"Line": @(sourceLine),
+                        @"SourceText": sourceTextAtLine(sourceLines, sourceLine, line),
+                        @"Comment": comment}];
+}
+
+static void appendTOMLTable(NSMutableArray *output, NSString *section,
+                            NSString *application, toml_datum_t table,
+                            NSArray *sourceLines, NSArray *comments) {
     NSString *header = application == nil
         ? [NSString stringWithFormat:@"[%@]", [section lowercaseString]]
         : [NSString stringWithFormat:@"[%@ %@]", [section lowercaseString],
                                            quotedConfigString(application)];
-    appendLegacyLine(output, currentLine, table.lineno, header);
+    appendLegacyLine(output, table.lineno, header, sourceLines, comments);
     for (int i = 0; i < table.u.tab.size; i++) {
         toml_datum_t value = table.u.tab.value[i];
         if (value.type == TOML_TABLE && !(value.flag & TOML_FLAG_INLINED))
@@ -1565,49 +1598,49 @@ static void appendTOMLTable(NSMutableString *output, NSInteger *currentLine,
         NSString *line = value.type == TOML_TABLE
             ? [NSString stringWithFormat:@"%@ %@", key, rendered]
             : [NSString stringWithFormat:@"%@ = %@", key, rendered];
-        if (value.lineno > 0 && (NSUInteger)value.lineno <= [comments count]) {
-            NSString *comment = [comments objectAtIndex:(NSUInteger)value.lineno - 1];
-            if ([comment length] > 0)
-                line = [line stringByAppendingFormat:@" # %@", comment];
-        }
-        appendLegacyLine(output, currentLine, value.lineno, line);
+        appendLegacyLine(output, value.lineno, line, sourceLines, comments);
     }
 }
 
-static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnostics,
-                                    NSArray *comments) {
-    NSMutableString *output = [NSMutableString string];
-    NSInteger currentLine = 1;
+static NSArray *legacyLinesFromTOML(toml_datum_t root, NSMutableArray *diagnostics,
+                                    NSArray *sourceLines, NSArray *comments) {
+    NSMutableArray *output = [NSMutableArray array];
     for (int i = 0; i < root.u.tab.size; i++) {
         NSString *section = [NSString stringWithUTF8String:root.u.tab.key[i]];
         toml_datum_t table = root.u.tab.value[i];
         if (table.type != TOML_TABLE) {
             addDiagnostic(diagnostics, [NSString stringWithFormat:
-                @"line %d:  %@\n          settings must be inside [GENERAL], [MOUSE], or [TRACKPAD]",
-                table.lineno, section], nil, nil, nil);
+                @"line %d:  %@\n          settings must be inside [GENERAL], [SHARED], [MOUSE], or [TRACKPAD]",
+                table.lineno, sourceTextAtLine(sourceLines, table.lineno, section)],
+                nil, nil, nil);
             continue;
         }
-        if (![@[@"GENERAL", @"MOUSE", @"TRACKPAD"] containsObject:section]) {
+        if (![@[@"GENERAL", @"SHARED", @"MOUSE", @"TRACKPAD"] containsObject:section]) {
+            NSString *header = [NSString stringWithFormat:@"[%@]", section];
             addDiagnostic(diagnostics, [NSString stringWithFormat:
-                @"line %d:  [%@]\n          no section named \"%@\"; TOML table names are case-sensitive",
-                table.lineno, section, section], nil, nil, nil);
+                @"line %d:  %@\n          no section named \"%@\"; TOML table names are case-sensitive",
+                table.lineno, sourceTextAtLine(sourceLines, table.lineno, header), section],
+                nil, nil, nil);
             continue;
         }
-        appendTOMLTable(output, &currentLine, section, nil, table, comments);
-        if ([section isEqualToString:@"MOUSE"] || [section isEqualToString:@"TRACKPAD"]) {
+        appendTOMLTable(output, section, nil, table, sourceLines, comments);
+        if (![section isEqualToString:@"GENERAL"]) {
             for (int j = 0; j < table.u.tab.size; j++) {
                 toml_datum_t application = table.u.tab.value[j];
                 if (application.type != TOML_TABLE ||
                     (application.flag & TOML_FLAG_INLINED))
                     continue;
                 NSString *name = [NSString stringWithUTF8String:table.u.tab.key[j]];
-                appendTOMLTable(output, &currentLine, section, name, application, comments);
+                appendTOMLTable(output, section, name, application, sourceLines, comments);
                 for (int k = 0; k < application.u.tab.size; k++) {
                     toml_datum_t nested = application.u.tab.value[k];
-                    if (nested.type == TOML_TABLE && !(nested.flag & TOML_FLAG_INLINED))
+                    if (nested.type == TOML_TABLE && !(nested.flag & TOML_FLAG_INLINED)) {
+                        NSString *reason = @"nested application tables are not supported";
+                        NSString *title = sourceTextAtLine(sourceLines, nested.lineno, reason);
                         addDiagnostic(diagnostics, [NSString stringWithFormat:
-                            @"line %d:  nested application tables are not supported", nested.lineno],
-                            nil, nil, nil);
+                            @"line %d:  %@\n          %@", nested.lineno, title, reason],
+                            [section capitalizedString], title, reason);
+                    }
                 }
             }
         } else {
@@ -1658,115 +1691,61 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         toml_free(parsed);
         return result;
     }
-    NSString *legacy = legacyTextFromTOML(parsed.toptab, diagnostics, sourceComments(text));
+    NSArray *sourceLines = [text componentsSeparatedByString:@"\n"];
+    NSArray *legacy = legacyLinesFromTOML(parsed.toptab, diagnostics,
+                                         sourceLines, sourceComments(sourceLines));
     toml_free(parsed);
-    NSDictionary *settings = [Config settingsFromLegacyText:legacy diagnostics:diagnostics];
+    NSDictionary *settings = [Config settingsFromLegacyLines:legacy diagnostics:diagnostics];
     if (settings != nil)
-        result.sourceComments = detachSourceComments(settings);
+        result.sources = detachSources(settings);
     result.settings = settings;
     return result;
 }
 
-+ (NSDictionary *)settingsFromLegacyText:(NSString *)text diagnostics:(NSMutableArray *)diagnostics {
-    NSMutableArray *mouse = [NSMutableArray array];
-    NSMutableArray *trackpad = [NSMutableArray array];
-    NSMutableDictionary *mouseScopes = [NSMutableDictionary dictionaryWithObject:mouse
-                                                                           forKey:@"All Applications"];
-    NSMutableDictionary *trackpadScopes = [NSMutableDictionary dictionaryWithObject:trackpad
-                                                                              forKey:@"All Applications"];
-    NSMutableArray *mouseScopeOrder = [NSMutableArray arrayWithObject:@"All Applications"];
-    NSMutableArray *trackpadScopeOrder = [NSMutableArray arrayWithObject:@"All Applications"];
-    NSMutableSet *mouseScopesWithoutInheritance = [NSMutableSet set];
-    NSMutableSet *trackpadScopesWithoutInheritance = [NSMutableSet set];
++ (NSDictionary *)settingsFromLegacyLines:(NSArray *)lines diagnostics:(NSMutableArray *)diagnostics {
+    NSMutableDictionary *sharedSlugs = [NSMutableDictionary dictionary];
+    NSDictionary *mouseSlugs = [Config mouseGestureSlugs];
+    NSDictionary *trackpadSlugs = [Config trackpadGestureSlugs];
+    for (NSString *slug in mouseSlugs)
+        if ([trackpadSlugs objectForKey:slug] != nil)
+            [sharedSlugs setObject:[mouseSlugs objectForKey:slug] forKey:slug];
+
+    NSDictionary *deviceSlugs = @{@"MOUSE": mouseSlugs, @"TRACKPAD": trackpadSlugs};
+    NSArray *deviceTables = @[@"MOUSE", @"TRACKPAD"];
+    NSDictionary *scopeOrders = @{
+        @"MOUSE": [NSMutableArray arrayWithObject:@"All Applications"],
+        @"TRACKPAD": [NSMutableArray arrayWithObject:@"All Applications"],
+    };
+    NSMutableDictionary *inheritance = [NSMutableDictionary dictionary];
     NSMutableDictionary *general = [NSMutableDictionary dictionary];
     __block NSString *section = @"general";
     NSString *application = nil;
-    NSMutableSet *activeBindingKeys = [NSMutableSet set];
-    NSMutableSet *declaredBindingKeys = [NSMutableSet set];
+    NSMutableDictionary *declarationBuckets = [NSMutableDictionary dictionary];
+    NSMutableArray *sharedOptions = [NSMutableArray array];
+    NSMutableDictionary *declarations = [NSMutableDictionary dictionary];
     __block NSInteger lineNumber = 0;
-    NSInteger physicalLineNumber = 0;
-    NSInteger pendingBlockLine = 0;
-    NSMutableString *pendingBlock = nil;
+    __block NSString *sourceText = nil;
     __block BOOL unsupportedVersion = NO;
 
     void (^report)(NSString *, NSString *) = ^(NSString *text, NSString *reason) {
-        NSString *device = [section isEqualToString:@"mouse"] ? @"Mouse" :
-            ([section isEqualToString:@"trackpad"] ? @"Trackpad" : nil);
+        NSString *device = nil;
+        if ([section isEqualToString:@"mouse"])
+            device = @"Mouse";
+        else if ([section isEqualToString:@"trackpad"])
+            device = @"Trackpad";
+        else if ([section isEqualToString:@"shared"])
+            device = @"Shared";
         addDiagnostic(diagnostics,
                       [NSString stringWithFormat:@"line %ld:  %@\n          %@",
-                       (long)lineNumber, text, reason], device,
-                      device == nil ? nil : text, device == nil ? nil : reason);
+                       (long)lineNumber, sourceText ?: text, reason], device,
+                      device == nil ? nil : (sourceText ?: text), device == nil ? nil : reason);
     };
 
-    for (NSString *rawLine in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        physicalLineNumber++;
-        NSString *line = rawLine;
-        NSString *sourceComment = nil;
-        // The TOML parser already handled comments. This second pass only
-        // supports the canonical text consumed by the legacy semantic layer;
-        // keep # characters inside the adapter's quoted strings intact.
-        BOOL quoted = NO;
-        BOOL escaped = NO;
-        for (NSUInteger i = 0; i < [line length]; i++) {
-            unichar character = [line characterAtIndex:i];
-            if (character == '"' && !escaped)
-                quoted = !quoted;
-            if (character == '#' && !quoted &&
-                (i == 0 || [[NSCharacterSet whitespaceCharacterSet]
-                            characterIsMember:[line characterAtIndex:i - 1]])) {
-                sourceComment = [[line substringFromIndex:i + 1]
-                    stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                line = [line substringToIndex:i];
-                break;
-            }
-            escaped = character == '\\' && !escaped;
-            if (character != '\\')
-                escaped = NO;
-        }
-        line = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if ([line length] == 0)
-            continue;
-
-        BOOL completedPendingBlock = NO;
-        if (pendingBlock != nil) {
-            NSRange pendingEquals = [line rangeOfString:@"="];
-            NSString *pendingKey = pendingEquals.location == NSNotFound ? @"" :
-                [[line substringToIndex:pendingEquals.location]
-                    stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            NSRange pendingOpeningBrace = [line rangeOfString:@"{"];
-            BOOL startsSection = [line hasPrefix:@"["];
-            BOOL startsBinding = (pendingOpeningBrace.location != NSNotFound &&
-                                  (pendingEquals.location == NSNotFound ||
-                                   pendingOpeningBrace.location < pendingEquals.location)) ||
-                (pendingEquals.location != NSNotFound &&
-                 ![@[@"action", @"defer", @"haptic", @"sound", @"say"] containsObject:[pendingKey lowercaseString]]);
-            if (startsSection || startsBinding) {
-                lineNumber = pendingBlockLine;
-                report(pendingBlock, @"expanded binding is missing a closing }");
-                pendingBlock = nil;
-                lineNumber = physicalLineNumber;
-            } else {
-                [pendingBlock appendFormat:@"\n%@", line];
-                if (unquotedClosingBraceLocation(pendingBlock) == NSNotFound)
-                    continue;
-                line = pendingBlock;
-                lineNumber = pendingBlockLine;
-                pendingBlock = nil;
-                completedPendingBlock = YES;
-            }
-        }
-        if (!completedPendingBlock) {
-            lineNumber = physicalLineNumber;
-            NSRange openingBrace = [line rangeOfString:@"{"];
-            NSRange equals = [line rangeOfString:@"="];
-            BOOL beginsBlock = openingBrace.location != NSNotFound &&
-                (equals.location == NSNotFound || openingBrace.location < equals.location);
-            if (beginsBlock && unquotedClosingBraceLocation(line) == NSNotFound) {
-                pendingBlock = [NSMutableString stringWithString:line];
-                pendingBlockLine = lineNumber;
-                continue;
-            }
-        }
+    for (NSDictionary *sourceLine in lines) {
+        NSString *line = [sourceLine objectForKey:@"Text"];
+        NSString *sourceComment = [sourceLine objectForKey:@"Comment"];
+        sourceText = [sourceLine objectForKey:@"SourceText"];
+        lineNumber = [[sourceLine objectForKey:@"Line"] integerValue];
 
         if ([line hasPrefix:@"["] && [line hasSuffix:@"]"]) {
             NSString *header = [[line substringWithRange:NSMakeRange(1, [line length] - 2)]
@@ -1774,12 +1753,13 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
             NSString *lowerHeader = [header lowercaseString];
             application = nil;
             if ([lowerHeader isEqualToString:@"general"] ||
+                [lowerHeader isEqualToString:@"shared"] ||
                 [lowerHeader isEqualToString:@"mouse"] ||
                 [lowerHeader isEqualToString:@"trackpad"]) {
                 section = lowerHeader;
             } else {
                 NSString *matchedDevice = nil;
-                for (NSString *candidate in @[@"mouse", @"trackpad"]) {
+                for (NSString *candidate in @[@"shared", @"mouse", @"trackpad"]) {
                     if ([lowerHeader hasPrefix:[candidate stringByAppendingString:@" "]]) {
                         matchedDevice = candidate;
                         break;
@@ -1793,19 +1773,20 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
                     [selector characterAtIndex:0] != '"' ||
                     [selector characterAtIndex:[selector length] - 1] != '"' ||
                     [[selector substringWithRange:NSMakeRange(1, [selector length] - 2)] length] == 0) {
-                    report(line, @"section must be [GENERAL], [MOUSE], [TRACKPAD], or a device application table");
+                    section = matchedDevice ?: @"invalid";
+                    report(line, @"section must be [GENERAL], [SHARED], [MOUSE], [TRACKPAD], or a device application table");
                     section = @"invalid";
                     continue;
                 }
                 section = matchedDevice;
-                application = [selector substringWithRange:NSMakeRange(1, [selector length] - 2)];
-                NSMutableDictionary *scopes = [section isEqualToString:@"mouse"]
-                    ? mouseScopes : trackpadScopes;
-                NSMutableArray *order = [section isEqualToString:@"mouse"]
-                    ? mouseScopeOrder : trackpadScopeOrder;
-                if ([scopes objectForKey:application] == nil) {
-                    [scopes setObject:[NSMutableArray array] forKey:application];
-                    [order addObject:application];
+                application = stripQuotes(selector);
+                for (NSString *table in deviceTables) {
+                    if (![section isEqualToString:@"shared"] &&
+                        ![[section uppercaseString] isEqualToString:table])
+                        continue;
+                    NSMutableArray *order = [scopeOrders objectForKey:table];
+                    if (![order containsObject:application])
+                        [order addObject:application];
                 }
             }
             continue;
@@ -1814,8 +1795,8 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         NSString *expandedValue = nil;
         NSNumber *expandedDefer = nil;
         NSNumber *expandedHaptic = nil;
-    NSString *expandedSound = nil;
-    NSString *expandedSpeech = nil;
+        NSString *expandedSound = nil;
+        NSString *expandedSpeech = nil;
         BOOL expandedInvalid = NO;
         NSRange openingBrace = [line rangeOfString:@"{"];
         NSUInteger closingBraceLocation = unquotedClosingBraceLocation(line);
@@ -1925,53 +1906,50 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
 
         NSString *device = section;
 
-        if ([device isEqualToString:@"mouse"] || [device isEqualToString:@"trackpad"]) {
+        if ([device isEqualToString:@"shared"] ||
+            [device isEqualToString:@"mouse"] || [device isEqualToString:@"trackpad"]) {
             if (application != nil && [key isEqualToString:@"inherit"]) {
                 BOOL inherits = YES;
                 if (!parseBooleanValue(value, &inherits)) {
                     report(line, @"inherit must be true or false");
                     continue;
                 }
-                NSMutableSet *scopesWithoutInheritance = [device isEqualToString:@"mouse"]
-                    ? mouseScopesWithoutInheritance : trackpadScopesWithoutInheritance;
-                if (inherits)
-                    [scopesWithoutInheritance removeObject:application];
-                else
-                    [scopesWithoutInheritance addObject:application];
+                [inheritance setObject:@(inherits) forKey:@[[device uppercaseString], application]];
                 continue;
             }
-            NSDictionary *slugs = [device isEqualToString:@"mouse"]
-                ? [Config mouseGestureSlugs] : [Config trackpadGestureSlugs];
             BOOL functionQualified = NO;
             key = gestureKeyByRemovingFunctionQualifier(key, &functionQualified);
-            NSArray *engineNames = [slugs objectForKey:key];
-            if (engineNames == nil) {
-                // A reordered gesture name canonicalizes here, so the
-                // declaration key, engine names, and every downstream surface
-                // carry only the canonical spelling.
-                NSString *canonical = [Config canonicalSlug:key inSlugs:slugs];
-                if (canonical != nil) {
-                    key = canonical;
-                    engineNames = [slugs objectForKey:key];
-                }
-            }
-            if (engineNames == nil) {
-                report(line, gestureNameProblem(key, device, slugs));
+            BOOL shared = [device isEqualToString:@"shared"];
+            NSDictionary *slugs = shared ? sharedSlugs :
+                [deviceSlugs objectForKey:[device uppercaseString]];
+            // A reordered gesture name canonicalizes here, so the
+            // declaration key, engine names, and every downstream surface
+            // carry only the canonical spelling.
+            NSString *canonical = [Config canonicalSlug:key inSlugs:slugs];
+            if (shared && canonical != nil &&
+                (![[Config canonicalSlug:key inSlugs:mouseSlugs] isEqualToString:canonical] ||
+                 ![[Config canonicalSlug:key inSlugs:trackpadSlugs] isEqualToString:canonical]))
+                canonical = nil;
+            if (canonical == nil) {
+                report(line, gestureNameProblem(key, device, slugs, application));
                 continue;
             }
+            key = canonical;
             if (expandedDefer != nil &&
                 (![key hasSuffix:@"-tap"] || [key hasSuffix:@"-double-tap"])) {
                 report(line, @"defer is available only for single-tap gestures");
                 continue;
             }
-            if (expandedHaptic != nil && [device isEqualToString:@"mouse"]) {
-                report(line, @"haptic is available only for trackpad bindings");
+            BOOL acceptsHaptic = shared || [device isEqualToString:@"trackpad"];
+            if (expandedHaptic != nil && !acceptsHaptic) {
+                report(line, shared
+                    ? @"haptic is available only for trackpad bindings; set it in [TRACKPAD]"
+                    : @"haptic is available only for trackpad bindings");
                 continue;
             }
             NSString *bindingProblemText = nil;
             NSDictionary *binding = expanded && expandedValue == nil
-                ? @{ @"Gesture": @"", @"InheritAction": @YES,
-                     @"SourceLine": @(lineNumber), @"SourceText": line }
+                ? @{ @"Gesture": @"", @"InheritAction": @YES }
                 : ([value hasPrefix:@"["]
                     ? parseSequence(value, &bindingProblemText) : parseBinding(value));
             if (binding == nil) {
@@ -1979,46 +1957,42 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
                 continue;
             }
 
-            NSMutableDictionary *scopes = [device isEqualToString:@"mouse"]
-                ? mouseScopes : trackpadScopes;
             NSString *scopeName = application ?: @"All Applications";
-            NSMutableArray *target = [scopes objectForKey:scopeName];
-            NSString *qualifiedKey = functionQualified
-                ? [@"fn+" stringByAppendingString:key] : key;
-            NSString *declarationKey = [NSString stringWithFormat:@"%@|%@|%@",
-                                         device, scopeName, qualifiedKey];
-            if ([declaredBindingKeys containsObject:declarationKey]) {
+            NSString *table = [device uppercaseString];
+            NSArray *declarationKey = @[table, scopeName, key, @(functionQualified)];
+            if ([declarations objectForKey:declarationKey] != nil) {
                 report(line, [NSString stringWithFormat:
-                    @"duplicate Fn-qualified binding for \"%@\"", key]);
+                    functionQualified ? @"duplicate Fn-qualified binding for \"%@\"" :
+                        @"duplicate binding for \"%@\"", key]);
                 continue;
             }
-            [declaredBindingKeys addObject:declarationKey];
-            if ([[binding objectForKey:@"InheritAction"] boolValue] ||
-                [[binding objectForKey:@"Enable"] boolValue])
-                [activeBindingKeys addObject:declarationKey];
-            else
-                [activeBindingKeys removeObject:declarationKey];
-            for (NSString *name in engineNames) {
-                NSMutableDictionary *g = [[binding mutableCopy] autorelease];
-                [g setObject:functionQualified
-                    ? [Config functionQualifiedGestureName:name] : name
-                       forKey:@"Gesture"];
-                [g setObject:@(lineNumber) forKey:@"SourceLine"];
-                [g setObject:line forKey:@"SourceText"];
-                if ([sourceComment length] > 0)
-                    [g setObject:sourceComment forKey:@"SourceComment"];
-                if ([[binding objectForKey:@"InheritAction"] boolValue])
-                    [g setObject:declarationKey forKey:@"SourceBindingKey"];
-                if (expandedDefer != nil)
-                    [g setObject:expandedDefer forKey:@"Defer"];
-                if (expandedHaptic != nil)
-                    [g setObject:expandedHaptic forKey:@"HapticFeedback"];
-                if (expandedSound != nil)
-                    [g setObject:expandedSound forKey:@"ConfirmSound"];
-                if (expandedSpeech != nil)
-                    [g setObject:expandedSpeech forKey:@"ConfirmSpeech"];
-                [target addObject:g];
+            NSMutableDictionary *source = [NSMutableDictionary dictionaryWithDictionary:
+                @{@"Table": table, @"Scope": scopeName, @"Slug": key,
+                  @"Fn": @(functionQualified), @"Line": @(lineNumber)}];
+            if ([sourceComment length] > 0)
+                [source setObject:sourceComment forKey:@"Comment"];
+            NSMutableDictionary *g = [[binding mutableCopy] autorelease];
+            [g setObject:source forKey:@"Source"];
+            [g setObject:@(lineNumber) forKey:@"SourceLine"];
+            [g setObject:sourceText forKey:@"SourceText"];
+            if (expandedDefer != nil)
+                [g setObject:expandedDefer forKey:@"Defer"];
+            if (expandedHaptic != nil)
+                [g setObject:expandedHaptic forKey:@"HapticFeedback"];
+            if (expandedSound != nil)
+                [g setObject:expandedSound forKey:@"ConfirmSound"];
+            if (expandedSpeech != nil)
+                [g setObject:expandedSpeech forKey:@"ConfirmSpeech"];
+            NSArray *bucketKey = @[table, scopeName];
+            NSMutableArray *bucket = [declarationBuckets objectForKey:bucketKey];
+            if (bucket == nil) {
+                bucket = [NSMutableArray array];
+                [declarationBuckets setObject:bucket forKey:bucketKey];
             }
+            [bucket addObject:declarationKey];
+            [declarations setObject:g forKey:declarationKey];
+            if (shared && [[binding objectForKey:@"InheritAction"] boolValue])
+                [sharedOptions addObject:declarationKey];
         } else if ([device isEqualToString:@"general"]) {
             if (![knownSettingNames() containsObject:key]) {
                 report(line, [NSString stringWithFormat:@"no setting named \"%@\"", key]);
@@ -2054,7 +2028,7 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
                         @"value %@ was capped at 0.25", requested];
                     addWarning(diagnostics,
                                [NSString stringWithFormat:@"line %ld:  %@\n          %@",
-                                (long)lineNumber, line, reason]);
+                                (long)lineNumber, sourceText, reason]);
                     value = @"0.25";
                 }
             }
@@ -2081,11 +2055,6 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         }
     }
 
-    if (pendingBlock != nil) {
-        lineNumber = pendingBlockLine;
-        report(pendingBlock, @"expanded binding is missing a closing }");
-    }
-
     // A newer or malformed format may reinterpret otherwise valid lines. Keep
     // the entire previous configuration instead of applying a partial guess.
     if (unsupportedVersion)
@@ -2099,76 +2068,119 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
     BOOL leftHanded = [[stripQuotes(str(@"dominant-hand", @"right")) lowercaseString]
         isEqualToString:@"left"];
 
-    NSArray *(^commands)(NSMutableDictionary *, NSMutableArray *, NSSet *) =
-        ^NSArray *(NSMutableDictionary *scopes, NSMutableArray *order,
-                   NSSet *scopesWithoutInheritance) {
-            NSMutableArray *result = [NSMutableArray array];
-            NSMutableSet *reportedMissingActions = [NSMutableSet set];
-            NSMutableDictionary *globalByGesture = [NSMutableDictionary dictionary];
-            for (NSDictionary *binding in [scopes objectForKey:@"All Applications"])
-                [globalByGesture setObject:binding forKey:[binding objectForKey:@"Gesture"]];
-            for (NSString *app in order) {
-                NSArray *configured = [scopes objectForKey:app];
-                NSMutableArray *resolved = [NSMutableArray array];
-                for (NSDictionary *binding in configured) {
-                    if (![[binding objectForKey:@"InheritAction"] boolValue]) {
-                        [resolved addObject:binding];
-                        continue;
-                    }
-                    NSDictionary *global = [globalByGesture objectForKey:[binding objectForKey:@"Gesture"]];
-                    if (global == nil) {
-                        NSString *sourceKey = [binding objectForKey:@"SourceBindingKey"];
-                        [activeBindingKeys removeObject:sourceKey];
-                        if (![reportedMissingActions containsObject:sourceKey]) {
-                            [reportedMissingActions addObject:sourceKey];
-                            NSString *device = scopes == mouseScopes ? @"Mouse" : @"Trackpad";
-                            NSString *title = [binding objectForKey:@"SourceText"];
-                            NSString *reason = @"app property overrides require a global action for the same gesture";
-                            addDiagnostic(diagnostics, [NSString stringWithFormat:
-                                @"line %@:  %@\n          app property overrides require a global action for the same gesture",
-                                [binding objectForKey:@"SourceLine"], title],
-                                device, title, reason);
-                        }
-                        continue;
-                    }
-                    NSMutableDictionary *merged = [[global mutableCopy] autorelease];
-                    for (NSString *key in binding) {
-                        if (![@[@"InheritAction", @"SourceLine", @"SourceText", @"SourceBindingKey"] containsObject:key])
-                            [merged setObject:[binding objectForKey:key] forKey:key];
-                    }
-                    if ([binding objectForKey:@"SourceComment"] == nil)
-                        [merged removeObjectForKey:@"SourceComment"];
-                    [merged setObject:[binding objectForKey:@"SourceLine"] forKey:@"SourceLine"];
-                    [merged setObject:[binding objectForKey:@"SourceText"] forKey:@"SourceText"];
-                    [resolved addObject:merged];
-                }
-                NSMutableDictionary *applicationResult = [NSMutableDictionary dictionaryWithDictionary:
-                    @{@"Application": app, @"Path": @"", @"Gestures": resolved}];
-                if ([scopesWithoutInheritance containsObject:app])
-                    [applicationResult setObject:@NO forKey:@"InheritGlobalBindings"];
-                [result addObject:applicationResult];
-            }
-            return result;
+    BOOL mouseEnabled = parseBoolean(str(@"enable-mouse", @"true"), YES);
+    BOOL trackpadEnabled = parseBoolean(str(@"enable-trackpad", @"true"), YES);
+    NSDictionary *deviceEnabled = @{@"MOUSE": @(mouseEnabled), @"TRACKPAD": @(trackpadEnabled)};
+
+    NSDictionary *(^globalBinding)(NSString *, NSString *, NSNumber *) =
+        ^NSDictionary *(NSString *table, NSString *slug, NSNumber *fn) {
+            return [declarations objectForKey:@[table, @"All Applications", slug, fn]] ?:
+                [declarations objectForKey:@[@"SHARED", @"All Applications", slug, fn]];
         };
 
-    NSArray *resolvedTrackpadCommands = commands(
-        trackpadScopes, trackpadScopeOrder, trackpadScopesWithoutInheritance);
-    NSArray *resolvedMouseCommands = commands(
-        mouseScopes, mouseScopeOrder, mouseScopesWithoutInheritance);
+    void (^reportMissingAction)(NSDictionary *) = ^(NSDictionary *binding) {
+        NSDictionary *source = [binding objectForKey:@"Source"];
+        NSString *title = [binding objectForKey:@"SourceText"];
+        NSString *reason = @"no action to inherit for this gesture; set action in this binding";
+        addDiagnostic(diagnostics, [NSString stringWithFormat:
+            @"line %@:  %@\n          %@", [source objectForKey:@"Line"], title, reason],
+            [[source objectForKey:@"Table"] capitalizedString], title, reason);
+    };
 
-    // A declaration key is "device|scope|slug". Application scopes do not change
-    // whether a motion collides with a built-in gesture, so every active binding
-    // for a slug counts once.
-    NSMutableSet *mouseSlugs = [NSMutableSet set];
-    NSMutableSet *trackpadSlugs = [NSMutableSet set];
-    for (NSString *declarationKey in activeBindingKeys) {
-        NSArray *parts = [declarationKey componentsSeparatedByString:@"|"];
-        if ([parts count] != 3)
-            continue;
-        NSString *slug = [parts[2] hasPrefix:@"fn+"]
-            ? [parts[2] substringFromIndex:[@"fn+" length]] : parts[2];
-        [([parts[0] isEqualToString:@"mouse"] ? mouseSlugs : trackpadSlugs)
-            addObject:slug];
+    // A shared declaration is atomic, except that a disabled device or a device
+    // app binding with its own action does not need to inherit an action.
+    for (NSArray *key in sharedOptions) {
+        NSDictionary *binding = [declarations objectForKey:key];
+        for (NSString *table in deviceTables) {
+            if (![[deviceEnabled objectForKey:table] boolValue])
+                continue;
+            NSDictionary *deviceApp = [declarations objectForKey:@[table, key[1], key[2], key[3]]];
+            if (deviceApp != nil && ![[deviceApp objectForKey:@"InheritAction"] boolValue])
+                continue;
+            if (globalBinding(table, key[2], key[3]) == nil) {
+                reportMissingAction(binding);
+                [declarations removeObjectForKey:key];
+                break;
+            }
+        }
+    }
+
+    NSMutableSet *activeSources = [NSMutableSet set];
+    NSMutableSet *activeMouseSlugs = [NSMutableSet set];
+    NSMutableSet *activeTrackpadSlugs = [NSMutableSet set];
+    NSMutableDictionary *deviceCommands = [NSMutableDictionary dictionary];
+
+    // Resolve canonical slugs in precedence order. An action replaces the lower
+    // binding; options-only app entries merge over the next lower action.
+    for (NSString *table in deviceTables) {
+        NSArray *order = [scopeOrders objectForKey:table];
+        NSDictionary *slugs = [deviceSlugs objectForKey:table];
+        BOOL enabled = [[deviceEnabled objectForKey:table] boolValue];
+        BOOL isMouse = [table isEqualToString:@"MOUSE"];
+        NSMutableSet *activeSlugs = isMouse ? activeMouseSlugs : activeTrackpadSlugs;
+
+        NSDictionary *global = nil;
+        NSMutableArray *commands = [NSMutableArray array];
+        for (NSString *scope in order) {
+            NSMutableDictionary *effective = [NSMutableDictionary dictionary];
+            NSMutableOrderedSet *effectiveOrder = [NSMutableOrderedSet orderedSet];
+            for (NSString *authoredTable in @[@"SHARED", table]) {
+                for (NSArray *declarationKey in [declarationBuckets objectForKey:@[authoredTable, scope]]) {
+                    NSDictionary *binding = [declarations objectForKey:declarationKey];
+                    if (binding == nil)
+                        continue;
+                    NSString *slug = declarationKey[2];
+                    NSNumber *fn = declarationKey[3];
+                    NSArray *key = @[slug, fn];
+                    if ([[binding objectForKey:@"InheritAction"] boolValue]) {
+                        NSDictionary *lower = [effective objectForKey:key] ?:
+                            [global objectForKey:key];
+                        if (lower == nil) {
+                            if (![authoredTable isEqualToString:@"SHARED"])
+                                reportMissingAction(binding);
+                            continue;
+                        }
+                        NSMutableDictionary *merged = [[lower mutableCopy] autorelease];
+                        [merged addEntriesFromDictionary:binding];
+                        [merged removeObjectForKey:@"InheritAction"];
+                        binding = merged;
+                    }
+                    [effectiveOrder addObject:key];
+                    [effective setObject:binding forKey:key];
+                }
+            }
+            if ([scope isEqualToString:@"All Applications"])
+                global = effective;
+
+            NSMutableArray *gestures = [NSMutableArray array];
+            for (NSArray *key in effectiveOrder) {
+                NSString *slug = key[0];
+                NSNumber *fn = key[1];
+                NSDictionary *binding = [effective objectForKey:key];
+                if (enabled && [[binding objectForKey:@"Enable"] boolValue]) {
+                    [activeSources addObject:[binding objectForKey:@"Source"]];
+                    [activeSlugs addObject:slug];
+                }
+                for (NSString *name in [slugs objectForKey:slug]) {
+                    NSMutableDictionary *g = [[binding mutableCopy] autorelease];
+                    if (isMouse)
+                        [g removeObjectForKey:@"HapticFeedback"];
+                    [g setObject:[fn boolValue]
+                        ? [Config functionQualifiedGestureName:name] : name
+                           forKey:@"Gesture"];
+                    [gestures addObject:g];
+                }
+            }
+
+            NSMutableDictionary *applicationResult = [NSMutableDictionary dictionaryWithDictionary:
+                @{@"Application": scope, @"Path": @"", @"Gestures": gestures}];
+            NSNumber *inherits = [inheritance objectForKey:@[table, scope]] ?:
+                [inheritance objectForKey:@[@"SHARED", scope]];
+            if (inherits != nil && ![inherits boolValue])
+                [applicationResult setObject:@NO forKey:@"InheritGlobalBindings"];
+            [commands addObject:applicationResult];
+        }
+        [deviceCommands setObject:commands forKey:table];
     }
 
     return @{
@@ -2177,13 +2189,13 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         @"AreaClickDepth": @([str(@"trackpad-edge-gesture-depth", @"0.06") floatValue]),
         @"Sensitivity": @4.6666,
         @"ShowIcon": @1,
-        @"BindingCount": @([activeBindingKeys count]),
-        @"SystemGestureConflicts": MGSystemGestureConflictsForCurrentUser(mouseSlugs, trackpadSlugs),
+        @"BindingCount": @([activeSources count]),
+        @"SystemGestureConflicts": MGSystemGestureConflictsForCurrentUser(activeMouseSlugs, activeTrackpadSlugs),
         @"HapticFeedback": @(parseBoolean(str(@"haptic-feedback", @"true"), YES) ? 1 : 0),
         @"MenuBarIcon": stripQuotes(str(@"menu-bar-icon", @"trickpad")),
         @"LogLevel": @(parseBoolean(str(@"verbose-logging", @"false"), NO) ? 3 : 1),
-        @"enTPAll": @(parseBoolean(str(@"enable-trackpad", @"true"), YES) ? 1 : 0),
-        @"enMMAll": @(parseBoolean(str(@"enable-mouse", @"true"), YES) ? 1 : 0),
+        @"enTPAll": @(trackpadEnabled ? 1 : 0),
+        @"enMMAll": @(mouseEnabled ? 1 : 0),
         @"Handed": @(leftHanded ? 1 : 0),
         @"MMHanded": @(leftHanded ? 1 : 0),
         @"enCharRegTP": @0,
@@ -2192,8 +2204,8 @@ static NSString *legacyTextFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         @"charRegIndexRingDistance": @0.33,
         @"enOneDrawing": @0,
         @"enTwoDrawing": @1,
-        @"TrackpadCommands": resolvedTrackpadCommands,
-        @"MagicMouseCommands": resolvedMouseCommands,
+        @"TrackpadCommands": [deviceCommands objectForKey:@"TRACKPAD"],
+        @"MagicMouseCommands": [deviceCommands objectForKey:@"MOUSE"],
         @"RecognitionCommands": @[@{@"Application": @"All Applications", @"Path": @"", @"Gestures": @[]}],
     };
 }
