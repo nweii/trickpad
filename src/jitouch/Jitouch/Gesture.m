@@ -137,6 +137,13 @@ static BOOL recreatingEventTap;
 
 static int quickTabSwitching;
 
+typedef enum {
+    MGMouseThumbInactive,
+    MGMouseThumbActionActive,
+    MGMouseThumbButtonHeld,
+} MGMouseThumbState;
+static MGMouseThumbState mouseThumbState;
+
 static int middleClickFlag, magicMouseTwoFingerFlag, magicMouseThreeFingerFlag;
 static int trackpadNFingers, trackpadClicked;
 static MGTrackpadInteraction trackpadInteraction = {0};
@@ -168,8 +175,10 @@ static CGPoint trackpadMouseButtonLocation;
 static BOOL trackpadMouseButtonLocationValid = NO;
 // A new primary or secondary down cannot be the down that already holds an
 // extra button. Pair that chord at the callback boundary so neither edge
-// enters another device's release or gesture paths.
+// enters another device's release or gesture paths. Match its event number
+// as well as its type because both physical clicks may use the same button.
 static CGEventType nativeClickChordMouseUp = kCGEventNull;
+static int64_t nativeClickChordEventNumber;
 
 static void releaseHeldKeystroke(void);
 
@@ -218,24 +227,55 @@ static CGEventRef replaceMouseButtonEvent(CGEventRef source,
         source, replacementType, buttonNumber, NULL);
 }
 
-static void postMouseButtonEvent(CGEventType type, NSInteger buttonNumber) {
-    postMouseButtonEventAtLocation(type, currentPointerLocation(), buttonNumber);
+// A touch callback and a physical click can post edges for the same Quartz button.
+// Keep each claim or release together with its event, including a standalone click's pair.
+static BOOL beginHeldMouseButton(MGMouseButtonDevice device, NSString *command, CGEventRef down) {
+    @synchronized ([Gesture class]) {
+        int64_t number = down ? CGEventGetIntegerValueField(down, kCGMouseEventNumber) : 0;
+        if (!MGMouseButtonLifecycleShouldRewriteMouseDown(
+                &mouseButtonLifecycle, device, command, down ? &number : NULL))
+            return NO;
+        NSInteger button = MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle);
+        if (down != NULL) {
+            if (device == MGMouseButtonDeviceTrackpad) {
+                trackpadMouseButtonLocation = CGEventGetLocation(down);
+                trackpadMouseButtonLocationValid = YES;
+            }
+            replaceMouseButtonEvent(down, kCGEventOtherMouseDown, button);
+        } else {
+            postMouseButtonEventAtLocation(kCGEventOtherMouseDown, currentPointerLocation(), button);
+        }
+        return YES;
+    }
 }
 
-// Every abandonment path uses one release operation, which posts at most one up.
-static void releaseHeldMouseButton(void) {
-    MGMouseButtonDevice device =
-        MGMouseButtonLifecycleHoldingDevice(&mouseButtonLifecycle);
-    NSInteger buttonNumber =
-        MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle);
-    if (MGMouseButtonLifecycleEnd(&mouseButtonLifecycle)) {
-        CGPoint location = device == MGMouseButtonDeviceTrackpad &&
-                trackpadMouseButtonLocationValid
-            ? trackpadMouseButtonLocation : currentPointerLocation();
-        postMouseButtonEventAtLocation(kCGEventOtherMouseUp, location,
-                                       buttonNumber);
+// Every device abandonment uses one release operation, which posts at most one up.
+static void releaseHeldMouseButton(MGMouseButtonDevice device) {
+    @synchronized ([Gesture class]) {
+        NSInteger buttonNumber = MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle);
+        if (MGMouseButtonLifecycleEnd(&mouseButtonLifecycle, device)) {
+            CGPoint location = device == MGMouseButtonDeviceTrackpad && trackpadMouseButtonLocationValid
+                ? trackpadMouseButtonLocation : currentPointerLocation();
+            trackpadMouseButtonLocationValid = NO;
+            postMouseButtonEventAtLocation(kCGEventOtherMouseUp, location, buttonNumber);
+        }
     }
-    trackpadMouseButtonLocationValid = NO;
+}
+
+static BOOL isMouseButtonHeld(void) {
+    @synchronized ([Gesture class]) {
+        return MGMouseButtonLifecycleIsHeld(&mouseButtonLifecycle);
+    }
+}
+
+static BOOL rewriteHeldMouseButtonDrag(CGEventRef event) {
+    @synchronized ([Gesture class]) {
+        if (!MGMouseButtonLifecycleShouldRewriteDrag(&mouseButtonLifecycle))
+            return NO;
+        replaceMouseButtonEvent(event, kCGEventOtherMouseDragged,
+                                MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle));
+        return YES;
+    }
 }
 
 // Trackpad physical clicks freeze the system pointer, so contact frames supply
@@ -459,7 +499,7 @@ static float cosineBetweenVectors(float v0x, float v0y, float v1x, float v1y) {
 static void turnOffTrackpad() {
     trackpadNFingers = 0;
     MGTrackpadInteractionInitialize(&trackpadInteraction);
-    releaseHeldMouseButton();
+    releaseHeldMouseButton(MGMouseButtonDeviceTrackpad);
     releaseHeldKeystroke();
     clearPendingTrackpadClick();
     [pendingTrackpadAreaClickGesture release];
@@ -470,7 +510,8 @@ static void turnOffMagicMouse() {
     middleClickFlag = 0;
     magicMouseTwoFingerFlag = 0;
     magicMouseThreeFingerFlag = 0;
-    releaseHeldMouseButton();
+    releaseHeldMouseButton(MGMouseButtonDeviceMagicMouse);
+    mouseThumbState = MGMouseThumbInactive;
     releaseHeldKeystroke();
     simulating = 0;
     disableHorizontalScroll = 0;
@@ -1942,11 +1983,13 @@ static void doCommand(NSString *gesture, int device, NSDictionary *commandDict,
                 [pool release];
             } else if (MGMouseButtonNumberForCommand(command) >= 0) {
                 NSInteger buttonNumber = MGMouseButtonNumberForCommand(command);
-                CGPoint location = currentPointerLocation();
-                postMouseButtonEventAtLocation(kCGEventOtherMouseDown, location,
-                                               buttonNumber);
-                postMouseButtonEventAtLocation(kCGEventOtherMouseUp, location,
-                                               buttonNumber);
+                @synchronized ([Gesture class]) {
+                    if (buttonNumber != MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle)) {
+                        CGPoint location = currentPointerLocation();
+                        postMouseButtonEventAtLocation(kCGEventOtherMouseDown, location, buttonNumber);
+                        postMouseButtonEventAtLocation(kCGEventOtherMouseUp, location, buttonNumber);
+                    }
+                }
             } else if ([command isEqualToString:@"Show Desktop"]) {
                 CoreDockSendNotification(@"com.apple.showdesktop.awake", 0);
             } /*else if ([command isEqualToString:@"Spaces"]) {
@@ -3782,7 +3825,9 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
         }
         MGTrackpadInteractionObserveContacts(&trackpadInteraction, interactionContacts,
                                              interactionContactCount, timestamp);
-        postTrackpadMiddleButtonDrag(data, nFingers, timestamp);
+        @synchronized ([Gesture class]) {
+            postTrackpadMiddleButtonDrag(data, nFingers, timestamp);
+        }
         // A resting palm reaches this callback as an ordinary contact, so the
         // swipe family counts fingertip-scale contacts: two fingers plus a
         // palm heel must scroll, not arm three-finger scroll suppression.
@@ -4760,10 +4805,9 @@ static void gestureMagicMouseTwoFixOneSlide(Finger *data, int nFingers, double t
 // are dormant. Keep them. They use the shared held-button lifecycle, and a
 // binding that exposes the gesture needs them intact.
 static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
-    static int type = 0;
-    int tb = 0;
     int ret = 0;
     if (nFingers > 0) {
+        int tb = 0;
         for (int i = 1; i < nFingers; i++)
             if (data[i].py < data[tb].py)
                 tb = i;
@@ -4773,52 +4817,44 @@ static int gestureMagicMouseThumb(const Finger *data, int nFingers) {
                 nextLowestY = data[i].py;
 
         if (MGMagicMouseLowestContactIsThumb(data[tb].px, data[tb].py,
-                                             nextLowestY, nFingers)) {
-            if (type == 0) {
-                if ([commandForGesture(@"Thumb", MAGICMOUSE) isEqualToString:@"Quick Tab Switching"]) {
-                    findTabGroup_lx = -99999;
-                    if (selectSafariTab()) { // mouse is on Safari
-                        cursorImageType = 2;
-                        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-                        [cursorWindow display];
-                        [cursorWindow setLevel:NSScreenSaverWindowLevel];
-                        [cursorWindow makeKeyAndOrderFront:nil];
-                        [pool release];
-                        type = 1;
-                        quickTabSwitching = 1;
-                    }
-                } else if (MGMouseButtonLifecycleShouldRewriteMouseDown(
-                               &mouseButtonLifecycle,
-                               MGMouseButtonDeviceFromEngineDevice(MAGICMOUSE),
-                               commandForGesture(@"Thumb", MAGICMOUSE))) {
-                    type = 1;
-                    postMouseButtonEvent(
-                        kCGEventOtherMouseDown,
-                        MGMouseButtonLifecycleHoldingButtonNumber(
-                            &mouseButtonLifecycle));
-                } else {
-                    type = 1;
-                    dispatchExclusiveCommand(@"Thumb", MAGICMOUSE, kGestureOwnerThumb);
-                }
-            }
+                                             nextLowestY, nFingers))
             ret = tb + 1;
-        } else if (type == 1) {
-            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-            [cursorWindow orderOut:nil];
-            [pool release];
-            type = 0;
-            quickTabSwitching = 0;
+    }
 
-            releaseHeldMouseButton();
+    if (ret != 0 && mouseThumbState == MGMouseThumbInactive) {
+        NSDictionary *binding = bindingForGesture(@"Thumb", MAGICMOUSE);
+        if (binding == nil)
+            return ret;
+
+        NSString *command = [binding objectForKey:@"Command"];
+        if ([command isEqualToString:@"Quick Tab Switching"]) {
+            findTabGroup_lx = -99999;
+            if (selectSafariTab()) { // mouse is on Safari
+                cursorImageType = 2;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                [cursorWindow display];
+                [cursorWindow setLevel:NSScreenSaverWindowLevel];
+                [cursorWindow makeKeyAndOrderFront:nil];
+                [pool release];
+                mouseThumbState = MGMouseThumbActionActive;
+                quickTabSwitching = 1;
+            }
+        } else if (MGMouseButtonNumberForCommand(command) >= 0) {
+            mouseThumbState = MGMouseThumbActionActive;
+            if (beginHeldMouseButton(MGMouseButtonDeviceMagicMouse, command, NULL))
+                mouseThumbState = MGMouseThumbButtonHeld;
+        } else {
+            mouseThumbState = MGMouseThumbActionActive;
+            dispatchExclusiveCommand(@"Thumb", MAGICMOUSE, kGestureOwnerThumb);
         }
-    } else if (type == 1) {
+    } else if (ret == 0 && mouseThumbState != MGMouseThumbInactive) {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         [cursorWindow orderOut:nil];
         [pool release];
-        type = 0;
+        if (mouseThumbState == MGMouseThumbButtonHeld)
+            releaseHeldMouseButton(MGMouseButtonDeviceMagicMouse);
+        mouseThumbState = MGMouseThumbInactive;
         quickTabSwitching = 0;
-
-        releaseHeldMouseButton();
     }
     return ret;
 }
@@ -5356,17 +5392,31 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) ==
         MGTrickpadReplayedMouseEventMarker)
         return event;
-    if (nativeClickChordMouseUp != kCGEventNull &&
-        type == nativeClickChordMouseUp) {
-        nativeClickChordMouseUp = kCGEventNull;
-        return event;
-    }
     BOOL physicalMouseDown = type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown;
-    if (physicalMouseDown &&
-        MGMouseButtonLifecycleIsHeld(&mouseButtonLifecycle)) {
-        nativeClickChordMouseUp = type == kCGEventLeftMouseDown
-            ? kCGEventLeftMouseUp : kCGEventRightMouseUp;
-        return event;
+    BOOL physicalMouseUp = type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp;
+    int64_t physicalEventNumber = physicalMouseDown || physicalMouseUp
+        ? CGEventGetIntegerValueField(event, kCGMouseEventNumber) : 0;
+    if (physicalMouseDown || physicalMouseUp) {
+        @synchronized ([Gesture class]) {
+            if (nativeClickChordMouseUp != kCGEventNull &&
+                type == nativeClickChordMouseUp &&
+                physicalEventNumber == nativeClickChordEventNumber) {
+                nativeClickChordMouseUp = kCGEventNull;
+                return event;
+            }
+            if (physicalMouseDown &&
+                MGMouseButtonLifecycleIsHeld(&mouseButtonLifecycle)) {
+                nativeClickChordMouseUp = type == kCGEventLeftMouseDown
+                    ? kCGEventLeftMouseUp : kCGEventRightMouseUp;
+                nativeClickChordEventNumber = physicalEventNumber;
+                return event;
+            }
+            if (physicalMouseUp &&
+                MGMouseButtonLifecycleIsHeld(&mouseButtonLifecycle) &&
+                !MGMouseButtonLifecycleOwnsPhysicalMouseUp(
+                    &mouseButtonLifecycle, physicalEventNumber))
+                return event;
+        }
     }
     MGMouseClickEligibilitySnapshot mouseDownEligibility = {0};
     int replacementMagicMouseContactCount = 0;
@@ -5450,12 +5500,8 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             (int)CGEventGetIntegerValueField(event, kCGMouseEventDeltaY));
         // A held press owns this movement. Repost its replacement before every
         // session tap and suppress the physical drag.
-        if (MGMouseButtonLifecycleShouldRewriteDrag(&mouseButtonLifecycle)) {
-            return replaceMouseButtonEvent(
-                event, kCGEventOtherMouseDragged,
-                MGMouseButtonLifecycleHoldingButtonNumber(
-                    &mouseButtonLifecycle));
-        }
+        if (rewriteHeldMouseButtonDrag(event))
+            return NULL;
     }
 
     if ((type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp) &&
@@ -5463,11 +5509,12 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         BOOL trackpadClickReplacedNative = pendingTrackpadPrimaryDown != NULL;
         BOOL trackpadHeldKeystrokeEnded =
             endHeldKeystrokeForPhysicalClick(TRACKPAD);
-        BOOL trackpadClickShouldDispatch =
-            !trackpadHeldKeystrokeEnded &&
-            MGMouseButtonLifecycleShouldDispatchOnMouseUp(
-                &mouseButtonLifecycle,
-                MGMouseButtonDeviceFromEngineDevice(TRACKPAD));
+        BOOL trackpadClickShouldDispatch;
+        @synchronized ([Gesture class]) {
+            trackpadClickShouldDispatch = !trackpadHeldKeystrokeEnded &&
+                MGMouseButtonLifecycleShouldDispatchOnMouseUp(
+                    &mouseButtonLifecycle, MGMouseButtonDeviceFromEngineDevice(TRACKPAD));
+        }
         clearPendingTrackpadClick();
         int trackpadClickFingerCount =
             MGTrackpadInteractionFinishPhysicalClick(&trackpadInteraction);
@@ -5546,7 +5593,6 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             cancelRecognition = 1;
             return NULL;
         }
-        releaseHeldMouseButton();
         releaseHeldKeystroke();
         if (simulating) {   //simulating should be reset when mouseup, but sometimes mouseup doesn't get called
             simulating = 0; //so we have to reset it manually
@@ -5558,17 +5604,9 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         // a physical click here, so it passes through untouched.
         clearPendingTrackpadClick();
         if (configuredTrackpadClick && !MGTraceIsActive()) {
-            if (MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &mouseButtonLifecycle,
-                    MGMouseButtonDeviceFromEngineDevice(TRACKPAD),
-                    commandForGesture(configuredTrackpadClickGesture, TRACKPAD))) {
-                trackpadMouseButtonLocation = CGEventGetLocation(event);
-                trackpadMouseButtonLocationValid = YES;
-                return replaceMouseButtonEvent(
-                    event, kCGEventOtherMouseDown,
-                    MGMouseButtonLifecycleHoldingButtonNumber(
-                        &mouseButtonLifecycle));
-            }
+            if (beginHeldMouseButton(MGMouseButtonDeviceFromEngineDevice(TRACKPAD),
+                                     commandForGesture(configuredTrackpadClickGesture, TRACKPAD), event))
+                return NULL;
             pendingTrackpadPrimaryDown = CGEventCreateCopy(event);
             beginHeldKeystrokeForPhysicalClick(
                 configuredTrackpadClickGesture, TRACKPAD);
@@ -5608,17 +5646,10 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
                     dispatchCommand(gesture, device);
                 else
                     MGTraceRecordDispatch(gesture, @"none", @"none", @"suppressed-for-trace");
-            } else if (MGMouseButtonLifecycleShouldRewriteMouseDown(
-                           &mouseButtonLifecycle,
-                           MGMouseButtonDeviceFromEngineDevice(device), command)) {
-                if (!MGTraceIsActive() && command != nil &&
-                    logLevel >= LOG_LEVEL_INFO)
-                    NSLog(@"Gesture \"%@\" -> \"%@\" for %@", gesture,
-                          command, deviceTypeName[device]);
-                return replaceMouseButtonEvent(
-                    event, kCGEventOtherMouseDown,
-                    MGMouseButtonLifecycleHoldingButtonNumber(
-                        &mouseButtonLifecycle));
+            } else if (beginHeldMouseButton(MGMouseButtonDeviceFromEngineDevice(device), command, event)) {
+                if (!MGTraceIsActive() && command != nil && logLevel >= LOG_LEVEL_INFO)
+                    NSLog(@"Gesture \"%@\" -> \"%@\" for %@", gesture, command, deviceTypeName[device]);
+                return NULL;
             } else if (beginHeldKeystrokeForPhysicalClick(gesture, device)) {
                 simulating = IGNOREMOUSE;
                 pendingMagicMousePrimaryDown = CGEventCreateCopy(event);
@@ -5675,22 +5706,27 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             dispatchMagicMousePhysicalClickForContactCount(
                 lateMagicMouseClickContactCount);
 
-        MGMouseButtonDevice heldButtonDevice =
-            MGMouseButtonLifecycleHoldingDevice(&mouseButtonLifecycle);
-        NSInteger heldButtonNumber =
-            MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle);
-        if (MGMouseButtonLifecycleEnd(&mouseButtonLifecycle)) {
-            BOOL useTrackpadLocation =
-                heldButtonDevice == MGMouseButtonDeviceTrackpad &&
-                trackpadMouseButtonLocationValid;
-            CGPoint replacementLocation = trackpadMouseButtonLocation;
-            trackpadMouseButtonLocationValid = NO;
-            if (logLevel >= LOG_LEVEL_DEBUG)
-                NSLog(@"Simulated MouseButton%ldUp", (long)heldButtonNumber + 1);
-            return replaceMouseButtonEventAtLocation(
-                event, kCGEventOtherMouseUp, heldButtonNumber,
-                useTrackpadLocation ? &replacementLocation : NULL);
-        } else if (simulating == LEFTBUTTONDOWN) {
+        @synchronized ([Gesture class]) {
+            MGMouseButtonDevice heldButtonDevice =
+                MGMouseButtonLifecycleHoldingDevice(&mouseButtonLifecycle);
+            NSInteger heldButtonNumber =
+                MGMouseButtonLifecycleHoldingButtonNumber(&mouseButtonLifecycle);
+            if (MGMouseButtonLifecycleOwnsPhysicalMouseUp(
+                    &mouseButtonLifecycle, physicalEventNumber) &&
+                MGMouseButtonLifecycleEnd(&mouseButtonLifecycle, heldButtonDevice)) {
+                BOOL useTrackpadLocation =
+                    heldButtonDevice == MGMouseButtonDeviceTrackpad &&
+                    trackpadMouseButtonLocationValid;
+                CGPoint replacementLocation = trackpadMouseButtonLocation;
+                trackpadMouseButtonLocationValid = NO;
+                if (logLevel >= LOG_LEVEL_DEBUG)
+                    NSLog(@"Simulated MouseButton%ldUp", (long)heldButtonNumber + 1);
+                return replaceMouseButtonEventAtLocation(
+                    event, kCGEventOtherMouseUp, heldButtonNumber,
+                    useTrackpadLocation ? &replacementLocation : NULL);
+            }
+        }
+        if (simulating == LEFTBUTTONDOWN) {
             CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, 0);
             CGEventSetType(event, kCGEventLeftMouseUp);
             simulating = 0;
@@ -5763,17 +5799,13 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             CGEventSetIntegerValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2, 0);
         }
         else if ((trackpadNFingers == 3 || trackpadNFingers == 4) &&
-                 MGMouseButtonLifecycleIsHeld(&mouseButtonLifecycle))
+                 isMouseButtonHeld())
             return NULL;
     } else if (type == kCGEventMouseMoved) {
         if (quickTabSwitching) {
             selectSafariTab();
-        } else if (MGMouseButtonLifecycleShouldRewriteDrag(
-                       &mouseButtonLifecycle)) {
-            return replaceMouseButtonEvent(
-                event, kCGEventOtherMouseDragged,
-                MGMouseButtonLifecycleHoldingButtonNumber(
-                    &mouseButtonLifecycle));
+        } else if (rewriteHeldMouseButtonDrag(event)) {
+            return NULL;
         }
     } else if (type == kCGEventLeftMouseDragged || type == kCGEventRightMouseDragged) {
         if (simulating == IGNOREMOUSE) {
@@ -5829,8 +5861,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             if (nType == mouseDown) {
                 return NULL;
             } else if ((nType == mouseDrag) && !simulating &&
-                       !MGMouseButtonLifecycleShouldRewriteDrag(
-                           &mouseButtonLifecycle))
+                       !isMouseButtonHeld())
             {
                 CGPoint tmp = CGEventGetLocation(event);
 
