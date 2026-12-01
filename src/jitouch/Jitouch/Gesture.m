@@ -6,6 +6,8 @@
 //  Modified work Copyright 2021 Aaron Kollasch. All rights reserved.
 //  Modified work Copyright 2026 Nathan Cheng. All rights reserved.
 //
+//  Recognizes multi-touch gestures and dispatches their configured actions.
+//
 
 #import "Gesture.h"
 #import "GestureDevice.h"
@@ -1217,7 +1219,7 @@ static BOOL beginHeldKeystrokeForPhysicalClick(NSString *gesture, int device) {
     confirmBindingDispatch(binding, device);
     if (logLevel >= LOG_LEVEL_INFO)
         NSLog(@"Gesture \"%@\" began held keystroke \"%@\" for %@",
-              gesture, [Config keystrokeDisplayNameForBinding:binding],
+              gesture, [Config keystrokeLogDescriptionForBinding:binding],
               deviceTypeName[device]);
     return YES;
 }
@@ -2166,7 +2168,7 @@ static void doCommand(NSString *gesture, int device, NSDictionary *commandDict,
                 [[commandDict objectForKey:@"HasKey"] boolValue];
             if (logLevel >= LOG_LEVEL_DEBUG)
                 NSLog(@"Keystroke \"%@\" for application \"%@\"",
-                      [Config keystrokeDisplayNameForBinding:commandDict], application);
+                      [Config keystrokeLogDescriptionForBinding:commandDict], application);
             [keyUtil simulateKeyCode:[[commandDict objectForKey:@"KeyCode"] unsignedShortValue]
                               hasKey:hasKey
                        ModifierFlags:modifierFlags];

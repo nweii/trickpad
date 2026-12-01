@@ -12,6 +12,12 @@
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Make the binding list narrower with shorter gesture names and macOS key symbols such as ⌘↩ and ⌥⌫. Show notes without parentheses and shorten a note only when it would crowd its action.
+
 ## 0.14.2
 
 Released 2026-11-30.

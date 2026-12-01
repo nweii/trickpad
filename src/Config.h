@@ -107,8 +107,13 @@
 // An engine gesture name phrased as a motion, for display.
 + (NSString *)humanNameForGesture:(NSString *)raw;
 
-// A configured keystroke phrased for the Current Gestures menu. Explicit left
-// or right modifier choices are named; unsided modifiers use macOS glyphs.
+// The same motion in the shorthand used by the binding list.
++ (NSString *)shortNameForGesture:(NSString *)raw;
+
+// A keystroke in macOS menu notation, naming any explicit modifier sides.
 + (NSString *)keystrokeDisplayNameForBinding:(NSDictionary *)binding;
+
+// Dispatch logs spell out special keys and sided modifiers for text searches.
++ (NSString *)keystrokeLogDescriptionForBinding:(NSDictionary *)binding;
 
 @end
