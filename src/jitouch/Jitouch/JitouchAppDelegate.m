@@ -1728,29 +1728,49 @@ static NSArray *agentCandidates(void) {
              @[@"Aider", @"aider"]];
 }
 
+// The longest the agent probe waits for the user's shell before giving up on
+// it and relying on fallbackToolDirectories() alone.
+static const int64_t kAgentProbeTimeoutSeconds = 5;
+
 - (void)refreshAgentToolCache {
-    // One login shell resolves every candidate, replacing a spawn per tool.
+    // One shell resolves every candidate, replacing a spawn per tool. It runs
+    // as an interactive login shell because installers and users commonly add
+    // a tool's folder to PATH only in ~/.zshrc, which a non-interactive shell
+    // never reads. Interactive startup files can print, prompt, or leave
+    // background jobs holding stdout, so the script writes its answers to a
+    // file Trickpad names, the shell gets no stdin or stdout, and a shell that
+    // outlasts the timeout is terminated.
     NSMutableArray *names = [NSMutableArray array];
     for (NSArray *pair in agentCandidates())
         [names addObject:pair[1]];
     NSString *script = [NSString stringWithFormat:
         @"for t in %@; do p=$(command -v \"$t\" 2>/dev/null) && "
-        @"[ -n \"$p\" ] && printf '%%s=%%s\\n' \"$t\" \"$p\"; done; true",
+        @"[ -n \"$p\" ] && printf '%%s=%%s\\n' \"$t\" \"$p\"; done > \"$1\"; exit 0",
         [names componentsJoinedByString:@" "]];
+    NSString *resultPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"trickpad-agents-%@.txt", [[NSUUID UUID] UUIDString]]];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSTask *task = [[NSTask alloc] init];
         [task setLaunchPath:loginShellPath()];
-        [task setArguments:@[@"-lc", script]];
-        NSPipe *pipe = [NSPipe pipe];
-        [task setStandardOutput:pipe];
-        [task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
+        [task setArguments:@[@"-ilc", script, @"trickpad", resultPath]];
+        NSFileHandle *null = [NSFileHandle fileHandleWithNullDevice];
+        [task setStandardInput:null];
+        [task setStandardOutput:null];
+        [task setStandardError:null];
+        dispatch_semaphore_t exited = dispatch_semaphore_create(0);
+        [task setTerminationHandler:^(NSTask *t) {
+            dispatch_semaphore_signal(exited);
+        }];
         NSMutableDictionary *paths = [NSMutableDictionary dictionary];
         @try {
             [task launch];
-            NSData *out = [[pipe fileHandleForReading] readDataToEndOfFile];
-            [task waitUntilExit];
-            NSString *text = [[[NSString alloc] initWithData:out
-                encoding:NSUTF8StringEncoding] autorelease];
+            dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW,
+                                                     kAgentProbeTimeoutSeconds * NSEC_PER_SEC);
+            if (dispatch_semaphore_wait(exited, deadline) != 0)
+                [task terminate];
+            NSString *text = [NSString stringWithContentsOfFile:resultPath
+                                                       encoding:NSUTF8StringEncoding
+                                                          error:NULL];
             for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
                 NSRange eq = [line rangeOfString:@"="];
                 if (eq.location == NSNotFound || eq.location == 0)
@@ -1761,6 +1781,8 @@ static NSArray *agentCandidates(void) {
         } @catch (NSException *e) {
             [paths removeAllObjects];
         }
+        [[NSFileManager defaultManager] removeItemAtPath:resultPath error:NULL];
+        dispatch_release(exited);
         [task release];
         NSMutableArray *entries = [NSMutableArray array];
         for (NSArray *pair in agentCandidates()) {
