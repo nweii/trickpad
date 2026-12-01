@@ -26,6 +26,7 @@
 
 static NSMenuItem *MGMenuSectionHeader(NSString *title);
 #include <pwd.h>
+#include <signal.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -1732,6 +1733,9 @@ static NSArray *agentCandidates(void) {
 // it and relying on fallbackToolDirectories() alone.
 static const int64_t kAgentProbeTimeoutSeconds = 5;
 
+// Set on the main thread while a probe runs, so menu opens do not stack them.
+static BOOL agentProbeRunning = NO;
+
 - (void)refreshAgentToolCache {
     // One shell resolves every candidate, replacing a spawn per tool. It runs
     // as an interactive login shell because installers and users commonly add
@@ -1739,12 +1743,19 @@ static const int64_t kAgentProbeTimeoutSeconds = 5;
     // never reads. Interactive startup files can print, prompt, or leave
     // background jobs holding stdout, so the script writes its answers to a
     // file Trickpad names, the shell gets no stdin or stdout, and a shell that
-    // outlasts the timeout is terminated.
+    // outlasts the timeout is killed. Interactive shells ignore SIGTERM, so the
+    // kill is SIGKILL, and only one probe runs at a time so a shell that still
+    // lingers cannot multiply. Aliases and functions are dropped before the
+    // lookup because command -v reports them instead of an executable path.
+    if (agentProbeRunning)
+        return;
+    agentProbeRunning = YES;
     NSMutableArray *names = [NSMutableArray array];
     for (NSArray *pair in agentCandidates())
         [names addObject:pair[1]];
     NSString *script = [NSString stringWithFormat:
-        @"for t in %@; do p=$(command -v \"$t\" 2>/dev/null) && "
+        @"unalias -a 2>/dev/null; "
+        @"for t in %@; do unset -f \"$t\" 2>/dev/null; p=$(command -v \"$t\" 2>/dev/null) && "
         @"[ -n \"$p\" ] && printf '%%s=%%s\\n' \"$t\" \"$p\"; done > \"$1\"; exit 0",
         [names componentsJoinedByString:@" "]];
     NSString *resultPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -1766,8 +1777,10 @@ static const int64_t kAgentProbeTimeoutSeconds = 5;
             [task launch];
             dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW,
                                                      kAgentProbeTimeoutSeconds * NSEC_PER_SEC);
-            if (dispatch_semaphore_wait(exited, deadline) != 0)
-                [task terminate];
+            if (dispatch_semaphore_wait(exited, deadline) != 0) {
+                kill([task processIdentifier], SIGKILL);
+                dispatch_semaphore_wait(exited, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+            }
             NSString *text = [NSString stringWithContentsOfFile:resultPath
                                                        encoding:NSUTF8StringEncoding
                                                           error:NULL];
@@ -1775,8 +1788,11 @@ static const int64_t kAgentProbeTimeoutSeconds = 5;
                 NSRange eq = [line rangeOfString:@"="];
                 if (eq.location == NSNotFound || eq.location == 0)
                     continue;
-                [paths setObject:[line substringFromIndex:eq.location + 1]
-                          forKey:[line substringToIndex:eq.location]];
+                NSString *path = [line substringFromIndex:eq.location + 1];
+                if (![path isAbsolutePath] ||
+                    ![[NSFileManager defaultManager] isExecutableFileAtPath:path])
+                    continue;
+                [paths setObject:path forKey:[line substringToIndex:eq.location]];
             }
         } @catch (NSException *e) {
             [paths removeAllObjects];
@@ -1795,6 +1811,7 @@ static const int64_t kAgentProbeTimeoutSeconds = 5;
         dispatch_async(dispatch_get_main_queue(), ^{
             [cachedAgentEntries release];
             cachedAgentEntries = [entries copy];
+            agentProbeRunning = NO;
         });
     });
 }
