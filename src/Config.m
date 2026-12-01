@@ -2115,7 +2115,6 @@ static NSArray *legacyLinesFromTOML(toml_datum_t root, NSMutableArray *diagnosti
     for (NSString *table in deviceTables) {
         NSArray *order = [scopeOrders objectForKey:table];
         NSDictionary *slugs = [deviceSlugs objectForKey:table];
-        BOOL enabled = [[deviceEnabled objectForKey:table] boolValue];
         BOOL isMouse = [table isEqualToString:@"MOUSE"];
         NSMutableSet *activeSlugs = isMouse ? activeMouseSlugs : activeTrackpadSlugs;
 
@@ -2157,7 +2156,7 @@ static NSArray *legacyLinesFromTOML(toml_datum_t root, NSMutableArray *diagnosti
                 NSString *slug = key[0];
                 NSNumber *fn = key[1];
                 NSDictionary *binding = [effective objectForKey:key];
-                if (enabled && [[binding objectForKey:@"Enable"] boolValue]) {
+                if ([[binding objectForKey:@"Enable"] boolValue]) {
                     [activeSources addObject:[binding objectForKey:@"Source"]];
                     [activeSlugs addObject:slug];
                 }
@@ -2190,6 +2189,8 @@ static NSArray *legacyLinesFromTOML(toml_datum_t root, NSMutableArray *diagnosti
         @"Sensitivity": @4.6666,
         @"ShowIcon": @1,
         @"BindingCount": @([activeSources count]),
+        @"ActiveMouseSlugs": activeMouseSlugs,
+        @"ActiveTrackpadSlugs": activeTrackpadSlugs,
         @"SystemGestureConflicts": MGSystemGestureConflictsForCurrentUser(activeMouseSlugs, activeTrackpadSlugs),
         @"HapticFeedback": @(parseBoolean(str(@"haptic-feedback", @"true"), YES) ? 1 : 0),
         @"MenuBarIcon": stripQuotes(str(@"menu-bar-icon", @"trickpad")),

@@ -16,20 +16,6 @@
 
 static int failures = 0;
 
-// The config check compiles the preference reader under this name, so conflict
-// reports exercise the real mapper with fixed claims and never read or write
-// the user's settings.
-CFPropertyListRef TrickpadCheckPreferenceValue(CFStringRef key, CFStringRef applicationID) {
-    NSString *name = (NSString *)key;
-    NSString *domain = (NSString *)applicationID;
-    if (([name isEqualToString:@"MouseTwoFingerDoubleTapGesture"] &&
-         [domain isEqualToString:@"com.apple.AppleMultitouchMouse"]) ||
-        ([name isEqualToString:@"TrackpadTwoFingerDoubleTapGesture"] &&
-         [domain isEqualToString:@"com.apple.AppleMultitouchTrackpad"]))
-        return CFRetain(kCFBooleanTrue);
-    return NULL;
-}
-
 static void fail(NSString *what, id expected, id actual) {
     fprintf(stderr, "FAIL  %s\n      expected %s\n      got      %s\n",
             [what UTF8String], [[expected description] UTF8String],
@@ -583,35 +569,35 @@ static void checkSharedInvalidDeclarations(void) {
     expectSharedEqual(@"malformed shared binding supplies no action", @0, result.settings[@"BindingCount"]);
 }
 
-static void checkSharedCountAndConflicts(void) {
+static void checkSharedCountAndActiveSlugs(void) {
+    NSArray *twoFingerTap = @[@"two-finger-tap"];
+    NSArray *none = @[];
     NSArray *cases = @[
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"", @1, @[@"Mouse", @"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"", @2, @[@"Mouse", @"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[TRACKPAD]\ntwo-finger-tap = \"tab\"", @2, @[@"Mouse", @"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"", @1, @[@"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"\n[TRACKPAD]\ntwo-finger-tap = \"off\"", @0, @[]],
-        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"\n[TRACKPAD.\"Finder\"]\nfn_two-finger-tap = \"off\"", @1, @[@"Mouse"]],
-        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"", @1, @[@"Mouse", @"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"off\"\n[SHARED.\"Finder\"]\ntwo-finger-tap = { haptic = false }", @0, @[]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-mouse = false", @1, @[@"Trackpad"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-trackpad = false", @1, @[@"Mouse"]],
-        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[GENERAL]\nenable-trackpad = false", @1, @[@"Mouse"]],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[TRACKPAD]\ntwo-finger-tap = \"tab\"", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"", @1, none, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"\n[TRACKPAD]\ntwo-finger-tap = \"off\"", @0, none, none],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-click = \"escape\"\n[TRACKPAD]\nfour-finger-tap = \"tab\"",
+          @3, @[@"two-finger-tap", @"two-finger-click"], @[@"two-finger-tap", @"four-finger-tap"]],
+        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"\n[TRACKPAD.\"Finder\"]\nfn_two-finger-tap = \"off\"", @1, twoFingerTap, none],
+        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"off\"\n[SHARED.\"Finder\"]\ntwo-finger-tap = { haptic = false }", @0, none, none],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-mouse = false", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-trackpad = false", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[GENERAL]\nenable-trackpad = false", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"\n[GENERAL]\nenable-trackpad = false", @1, none, twoFingerTap],
+        @[@"[MOUSE]\ntwo-finger-click = \"return\"\n[GENERAL]\nenable-mouse = false", @1, @[@"two-finger-click"], none],
     ];
     for (NSArray *test in cases) {
         ConfigResult *result = parseResult(test[0]);
-        NSString *label = [NSString stringWithFormat:@"shared count and conflicts for %@\n", test[0]];
-        expectSharedEqual(label, @0, @([result.diagnostics count]));
-        expectSharedEqual(label, test[1], result.settings[@"BindingCount"]);
-        NSArray *warnings = result.settings[@"SystemGestureConflicts"];
-        NSMutableArray *owners = [NSMutableArray array];
-        for (NSString *warning in warnings) {
-            for (NSString *device in @[@"Mouse", @"Trackpad"]) {
-                if ([warning hasPrefix:[NSString stringWithFormat:@"Your %@ two-finger-tap binding ", device]])
-                    [owners addObject:device];
-            }
-        }
-        expectSharedEqual([label stringByAppendingString:@"conflict owners"], test[2], owners);
-        expectSharedEqual([label stringByAppendingString:@"conflict count"], @([test[2] count]), @([warnings count]));
+        NSString *label = [NSString stringWithFormat:@"shared resolution for %@\n", test[0]];
+        expectSharedEqual([label stringByAppendingString:@"diagnostics"], @0, @([result.diagnostics count]));
+        expectSharedEqual([label stringByAppendingString:@"binding count"], test[1], result.settings[@"BindingCount"]);
+        expectSharedEqual([label stringByAppendingString:@"active mouse slugs"],
+                          [NSSet setWithArray:test[2]], result.settings[@"ActiveMouseSlugs"]);
+        expectSharedEqual([label stringByAppendingString:@"active trackpad slugs"],
+                          [NSSet setWithArray:test[3]], result.settings[@"ActiveTrackpadSlugs"]);
     }
 }
 
@@ -711,7 +697,7 @@ int main(void) {
         checkSharedAppOptions();
         checkSharedFunctionLayers();
         checkSharedInvalidDeclarations();
-        checkSharedCountAndConflicts();
+        checkSharedCountAndActiveSlugs();
         checkSharedTapAndSwipe();
         checkSharedCatalogBindings();
 
