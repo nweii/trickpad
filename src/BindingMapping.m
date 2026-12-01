@@ -35,7 +35,8 @@ NSDictionary *MGBindingMenuRow(NSString *application, NSString *gesture, NSDicti
         [NSString stringWithFormat:@"%@ · %@", application, gesture];
     NSDictionary *mapping = binding != nil ? MGBindingMapping(binding) : @{};
     return @{@"Gesture": label, @"Action": action, @"Detail": detail,
-             @"Source": source ?: @{}, @"Key": @[label, mapping]};
+             @"Comment": source[@"Comment"] ?: @"", @"Source": source ?: @{},
+             @"Key": @[label, mapping]};
 }
 
 static id pairingKey(NSDictionary *row) {
@@ -77,8 +78,10 @@ NSArray *MGBindingSections(NSArray *mouseRows, NSArray *trackpadRows,
         NSString *mouseNote = row[@"Source"][@"Comment"];
         NSString *trackpadNote = twin[@"Source"][@"Comment"];
         NSMutableDictionary *merged = [[row mutableCopy] autorelease];
-        if ([mouseNote length] == 0 && [trackpadNote length] > 0)
+        if ([mouseNote length] == 0 && [trackpadNote length] > 0) {
             merged[@"Source"] = twin[@"Source"];
+            merged[@"Comment"] = trackpadNote;
+        }
         else if ([trackpadNote length] > 0 && ![mouseNote isEqualToString:trackpadNote])
             [merged setObject:[NSString stringWithFormat:@"Mouse: %@\nTrackpad: %@",
                                mouseNote, trackpadNote]

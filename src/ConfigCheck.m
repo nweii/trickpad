@@ -1028,24 +1028,50 @@ int main(void) {
                   kCGEventFlagMaskShift | NX_DEVICERSHIFTKEYMASK |
                   kCGEventFlagMaskAlternate | NX_DEVICERALTKEYMASK |
                   kCGEventFlagMaskCommand | NX_DEVICERCMDKEYMASK);
+        NSDictionary *menuShortcuts = @{
+            @"cmd+return": @"⌘↩", @"enter": @"↩", @"keypad-enter": @"⌤",
+            @"opt+delete": @"⌥⌫", @"backspace": @"⌫", @"del": @"⌫", @"forward-delete": @"⌦",
+            @"escape": @"⎋", @"esc": @"⎋", @"tab": @"⇥", @"space": @"Space", @"spacebar": @"Space",
+            @"left": @"←", @"right": @"→", @"up": @"↑", @"down": @"↓",
+            @"home": @"↖", @"end": @"↘", @"page-up": @"⇞", @"page-down": @"⇟",
+            @"Backslash": @"\\", @"f5": @"F5", @"cmd+shift+ctrl+alt+k": @"⌃⌥⇧⌘K",
+        };
+        for (NSString *shortcut in menuShortcuts)
+            expectKeyDisplay([@"menu display for " stringByAppendingString:shortcut],
+                             shortcut, menuShortcuts[shortcut]);
         expectKeyDisplay(@"digit shortcut display", @"shift+cmd+4", @"⇧⌘4");
         expectKeyDisplay(@"right modifier display", @"right-control+space",
-                         @"Right Control + Space");
-        expectKeyDisplay(@"Fn modifier display", @"fn+space", @"Fn+Space");
-        expectKeyDisplay(@"backslash alias display", @"Backslash", @"Backslash");
+                         @"Right ⌃ + Space");
+        expectKeyDisplay(@"right option display", @"right-option+k", @"Right ⌥ + K");
+        expectKeyDisplay(@"Fn modifier display", @"fn+space", @"fnSpace");
+        expectKeyDisplay(@"Fn with Command display", @"fn+cmd+k", @"fn⌘K");
         expectKeyDisplay(@"mixed modifier side display", @"left-shift+right-command+4",
-                         @"Left Shift + Right Command + 4");
+                         @"Left ⇧ + Right ⌘ + 4");
+        expectKeyDisplay(@"Fn with mixed modifier sides", @"fn+right-option+cmd+tab",
+                         @"fn + Right ⌥ + ⌘ + ⇥");
         expectModifierChord(@"both Command keys", @"left-cmd+right-cmd",
                             kCGEventFlagMaskCommand | NX_DEVICELCMDKEYMASK |
                             NX_DEVICERCMDKEYMASK,
-                            @"Left Command + Right Command");
+                            @"Left ⌘ + Right ⌘");
         expectModifierChord(@"default left and explicit right Command keys",
                             @"cmd+right-cmd",
                             kCGEventFlagMaskCommand | NX_DEVICELCMDKEYMASK |
                             NX_DEVICERCMDKEYMASK,
-                            @"Left Command + Right Command");
+                            @"Left ⌘ + Right ⌘");
         expectModifierChord(@"Fn modifier alone", @"fn",
-                            kCGEventFlagMaskSecondaryFn, @"Fn");
+                            kCGEventFlagMaskSecondaryFn, @"fn");
+
+        NSDictionary *logShortcuts = @{
+            @"cmd+return": @"⌘Return", @"fn+cmd+k": @"Fn+⌘K", @"fn": @"Fn",
+            @"left-cmd+right-cmd": @"Left Command + Right Command",
+        };
+        for (NSString *shortcut in logShortcuts) {
+            NSString *conf = [NSString stringWithFormat:@"[mouse]\nhold-right-tap-left = %@\n", shortcut];
+            NSDictionary *binding = bindingFor(parse(conf), @"MagicMouseCommands", @"Middle-Fix Index-Near-Tap");
+            NSString *actual = [Config keystrokeLogDescriptionForBinding:binding];
+            if (![actual isEqualToString:logShortcuts[shortcut]])
+                fail([@"log display for " stringByAppendingString:shortcut], logShortcuts[shortcut], actual);
+        }
 
         NSDictionary *punctuation = @{
             @"[": @33, @"]": @30, @"-": @27, @"=": @24, @";": @41,
@@ -1964,16 +1990,45 @@ int main(void) {
                 fail(@"shipped example binds its documented default", @"a binding", @"missing");
         }
 
-        // Every gesture a slug can reach must have a menu phrase, or the menu
-        // falls back to the engine's internal name.
+        // Every bindable engine name needs both phrases. The shorthand must
+        // distinguish the same motions as the full name so shared rows still merge.
+        NSMutableDictionary *fullByShort = [NSMutableDictionary dictionary];
+        NSMutableDictionary *shortByFull = [NSMutableDictionary dictionary];
         for (NSDictionary *slugs in @[[Config mouseGestureSlugs], [Config trackpadGestureSlugs]]) {
             for (NSString *slug in slugs) {
                 for (NSString *engineName in [slugs objectForKey:slug]) {
-                    if ([[Config humanNameForGesture:engineName] isEqualToString:engineName])
-                        fail([@"menu phrase for " stringByAppendingString:engineName],
-                             @"a description of the motion", engineName);
+                    NSString *full = [Config humanNameForGesture:engineName];
+                    NSString *shortName = [Config shortNameForGesture:engineName];
+                    if (!full.length || [full isEqualToString:engineName]) {
+                        fail([@"full phrase for " stringByAppendingString:engineName], @"a motion", full);
+                        continue;
+                    }
+                    if (!shortName.length || [shortName isEqualToString:engineName]) {
+                        fail([@"menu shorthand for " stringByAppendingString:engineName], @"a motion", shortName);
+                        continue;
+                    }
+                    if (fullByShort[shortName] && ![fullByShort[shortName] isEqualToString:full])
+                        fail([@"ambiguous menu shorthand: " stringByAppendingString:shortName], fullByShort[shortName], full);
+                    if (shortByFull[full] && ![shortByFull[full] isEqualToString:shortName])
+                        fail([@"shared motion has different shorthand: " stringByAppendingString:full], shortByFull[full], shortName);
+                    fullByShort[shortName] = full;
+                    shortByFull[full] = shortName;
+                    NSString *fn = [Config functionQualifiedGestureName:engineName];
+                    NSString *fnShort = [@"Fn + " stringByAppendingString:shortName];
+                    if (![[Config shortNameForGesture:fn] isEqualToString:fnShort])
+                        fail([@"Fn shorthand for " stringByAppendingString:engineName], fnShort, [Config shortNameForGesture:fn]);
                 }
             }
+        }
+        NSDictionary *menuExamples = @{
+            @"One-Fix Right-Tap": @"Hold 1, tap right", @"Two-Fix Left-Tap": @"Hold 2, tap left",
+            @"Two-Fix Between-Tap": @"Hold 2, tap between", @"Three-Fix Left-Tap": @"Hold 3, tap left",
+            @"Three-Swipe-Up": @"3-finger swipe up", @"Three-Finger Tap": @"3-finger tap",
+            @"Three-Finger Double-Tap": @"3-finger double tap", @"Two-Finger Click": @"2-finger click",
+        };
+        for (NSString *engineName in menuExamples) {
+            if (![[Config shortNameForGesture:engineName] isEqualToString:menuExamples[engineName]])
+                fail([@"menu shorthand for " stringByAppendingString:engineName], menuExamples[engineName], [Config shortNameForGesture:engineName]);
         }
 
         NSString *canonicalMouseHold = [Config canonicalGestureName:@"Middle-Fix Index-Far-Tap"
