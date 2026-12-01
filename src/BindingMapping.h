@@ -4,7 +4,6 @@
 
 #import <Foundation/Foundation.h>
 
-// The binding without the fields that record where the configuration wrote it
-// (gesture name, source line, text, and comment). Two bindings with equal
-// mappings do exactly the same thing when their gesture is performed.
+// Compares resolved actions and per-binding options across devices. The
+// caller supplies the scoped gesture label as the other part of the row key.
 NSDictionary *MGBindingMapping(NSDictionary *binding);
