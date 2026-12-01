@@ -475,97 +475,105 @@ static NSString *gestureKeyByRemovingFunctionQualifier(NSString *key,
     return m;
 }
 
-// Engine gesture names phrased as the motion a hand makes, for the menu. Every
-// name reachable from a slug table needs an entry; scripts/check.sh enforces it.
-+ (NSString *)humanNameForGesture:(NSString *)raw {
-    BOOL functionQualified = [raw hasPrefix:@"Fn+"];
-    raw = [Config baseGestureNameFromFunctionQualifiedName:raw];
+// Each engine name pairs the full motion used in feedback with the shorthand
+// used in the binding list. ConfigCheck covers both names for every slug.
+static NSString *gestureDisplayName(NSString *raw, BOOL shorthand) {
+    NSString *base = [Config baseGestureNameFromFunctionQualifiedName:raw];
     static NSDictionary *phrases = nil;
     if (phrases == nil) {
         phrases = [@{
             // Naming the held finger's side reads as a handedness claim
             // ("your left finger"), and the tap direction already carries the
             // shape, so the held finger goes unsided.
-            @"Index-Fix Middle-Near-Tap": @"Hold a finger, tap to its right",
-            @"Index-Fix Middle-Far-Tap": @"Hold a finger, tap wide to its right",
-            @"Middle-Fix Index-Near-Tap": @"Hold a finger, tap to its left",
-            @"Middle-Fix Index-Far-Tap": @"Hold a finger, tap wide to its left",
-            @"One-Fix Left-Tap": @"Hold a finger, tap to its left",
-            @"One-Fix Right-Tap": @"Hold a finger, tap to its right",
-            @"Two-Fix Left-Tap": @"Hold two fingers, tap to their left",
-            @"Two-Fix Right-Tap": @"Hold two fingers, tap to their right",
-            @"Two-Fix Between-Tap": @"Hold two fingers, tap between them",
-            @"Three-Fix Left-Tap": @"Hold three fingers, tap to their left",
-            @"Three-Fix Right-Tap": @"Hold three fingers, tap to their right",
-            @"One-Fix One-Slide": @"Hold one finger, slide another",
-            @"One-Finger Tap": @"Tap with one finger",
-            @"Two-Finger Tap": @"Tap with two fingers",
-            @"Three-Finger Tap": @"Tap with three fingers",
-            @"Four-Finger Tap": @"Tap with four fingers",
-            @"Five-Finger Tap": @"Tap with five fingers",
-            @"One-Finger Double-Tap": @"Tap twice with one finger",
-            @"Two-Finger Double-Tap": @"Tap twice with two fingers",
-            @"Three-Finger Double-Tap": @"Tap twice with three fingers",
-            @"Four-Finger Double-Tap": @"Tap twice with four fingers",
-            @"Five-Finger Double-Tap": @"Tap twice with five fingers",
-            @"Two-Finger Click": @"Click with two fingers",
-            @"Three-Finger Click": @"Click with three fingers",
-            @"Four-Finger Click": @"Click with four fingers",
+            @"Index-Fix Middle-Near-Tap": @[@"Hold a finger, tap to its right", @"Hold 1, tap right"],
+            @"Index-Fix Middle-Far-Tap": @[@"Hold a finger, tap wide to its right", @"Hold 1, tap wide right"],
+            @"Middle-Fix Index-Near-Tap": @[@"Hold a finger, tap to its left", @"Hold 1, tap left"],
+            @"Middle-Fix Index-Far-Tap": @[@"Hold a finger, tap wide to its left", @"Hold 1, tap wide left"],
+            @"One-Fix Left-Tap": @[@"Hold a finger, tap to its left", @"Hold 1, tap left"],
+            @"One-Fix Right-Tap": @[@"Hold a finger, tap to its right", @"Hold 1, tap right"],
+            @"Two-Fix Left-Tap": @[@"Hold two fingers, tap to their left", @"Hold 2, tap left"],
+            @"Two-Fix Right-Tap": @[@"Hold two fingers, tap to their right", @"Hold 2, tap right"],
+            @"Two-Fix Between-Tap": @[@"Hold two fingers, tap between them", @"Hold 2, tap between"],
+            @"Three-Fix Left-Tap": @[@"Hold three fingers, tap to their left", @"Hold 3, tap left"],
+            @"Three-Fix Right-Tap": @[@"Hold three fingers, tap to their right", @"Hold 3, tap right"],
+            @"One-Fix One-Slide": @[@"Hold one finger, slide another", @"Hold 1, slide another"],
+            @"One-Finger Tap": @[@"Tap with one finger", @"1-finger tap"],
+            @"Two-Finger Tap": @[@"Tap with two fingers", @"2-finger tap"],
+            @"Three-Finger Tap": @[@"Tap with three fingers", @"3-finger tap"],
+            @"Four-Finger Tap": @[@"Tap with four fingers", @"4-finger tap"],
+            @"Five-Finger Tap": @[@"Tap with five fingers", @"5-finger tap"],
+            @"One-Finger Double-Tap": @[@"Tap twice with one finger", @"1-finger double tap"],
+            @"Two-Finger Double-Tap": @[@"Tap twice with two fingers", @"2-finger double tap"],
+            @"Three-Finger Double-Tap": @[@"Tap twice with three fingers", @"3-finger double tap"],
+            @"Four-Finger Double-Tap": @[@"Tap twice with four fingers", @"4-finger double tap"],
+            @"Five-Finger Double-Tap": @[@"Tap twice with five fingers", @"5-finger double tap"],
+            @"Two-Finger Click": @[@"Click with two fingers", @"2-finger click"],
+            @"Three-Finger Click": @[@"Click with three fingers", @"3-finger click"],
+            @"Four-Finger Click": @[@"Click with four fingers", @"4-finger click"],
             // Area-click rows front-load the edge and separate the span with
             // a middle dot, so a column of similar bindings aligns and scans.
-            @"Any-Edge Click": @"Click along any edge",
-            @"Any-Corner Click": @"Click any corner",
-            @"Left-Edge Click": @"Click left edge",
-            @"Right-Edge Click": @"Click right edge",
-            @"Top-Edge Click": @"Click top edge",
-            @"Bottom-Edge Click": @"Click bottom edge",
-            @"Left-Edge Top-Half Click": @"Click left edge · top half",
-            @"Left-Edge Bottom-Half Click": @"Click left edge · bottom half",
-            @"Right-Edge Top-Half Click": @"Click right edge · top half",
-            @"Right-Edge Bottom-Half Click": @"Click right edge · bottom half",
-            @"Top-Edge Left-Half Click": @"Click top edge · left half",
-            @"Top-Edge Right-Half Click": @"Click top edge · right half",
-            @"Bottom-Edge Left-Half Click": @"Click bottom edge · left half",
-            @"Bottom-Edge Right-Half Click": @"Click bottom edge · right half",
-            @"Left-Edge Top-Third Click": @"Click left edge · top third",
-            @"Left-Edge Middle-Third Click": @"Click left edge · middle third",
-            @"Left-Edge Bottom-Third Click": @"Click left edge · bottom third",
-            @"Right-Edge Top-Third Click": @"Click right edge · top third",
-            @"Right-Edge Middle-Third Click": @"Click right edge · middle third",
-            @"Right-Edge Bottom-Third Click": @"Click right edge · bottom third",
-            @"Top-Edge Left-Third Click": @"Click top edge · left third",
-            @"Top-Edge Middle-Third Click": @"Click top edge · middle third",
-            @"Top-Edge Right-Third Click": @"Click top edge · right third",
-            @"Bottom-Edge Left-Third Click": @"Click bottom edge · left third",
-            @"Bottom-Edge Middle-Third Click": @"Click bottom edge · middle third",
-            @"Bottom-Edge Right-Third Click": @"Click bottom edge · right third",
-            @"Top-Left-Corner Click": @"Click top left corner",
-            @"Top-Right-Corner Click": @"Click top right corner",
-            @"Bottom-Left-Corner Click": @"Click bottom left corner",
-            @"Bottom-Right-Corner Click": @"Click bottom right corner",
-            @"Right-Front Tap": @"Tap the front right of the mouse",
-            @"One-Swipe-Any": @"Swipe with one finger, any direction",
-            @"Two-Swipe-Any": @"Swipe with two fingers, any direction",
-            @"Three-Swipe-Any": @"Swipe with three fingers, any direction",
-            @"Four-Swipe-Any": @"Swipe with four fingers, any direction",
-            @"One-Swipe-Left": @"Swipe left with one finger",
-            @"One-Swipe-Right": @"Swipe right with one finger",
-            @"Two-Swipe-Left": @"Swipe left with two fingers",
-            @"Two-Swipe-Right": @"Swipe right with two fingers",
-            @"Three-Swipe-Left": @"Swipe left with three fingers",
-            @"Three-Swipe-Right": @"Swipe right with three fingers",
-            @"Three-Swipe-Up": @"Swipe up with three fingers",
-            @"Three-Swipe-Down": @"Swipe down with three fingers",
-            @"Four-Swipe-Left": @"Swipe left with four fingers",
-            @"Four-Swipe-Right": @"Swipe right with four fingers",
-            @"Four-Swipe-Up": @"Swipe up with four fingers",
-            @"Four-Swipe-Down": @"Swipe down with four fingers",
-            @"Index-To-Pinky": @"Brush index toward pinky",
-            @"Pinky-To-Index": @"Brush pinky toward index",
+            @"Any-Edge Click": @[@"Click along any edge", @"Edge click"],
+            @"Any-Corner Click": @[@"Click any corner", @"Corner click"],
+            @"Left-Edge Click": @[@"Click left edge", @"Left edge click"],
+            @"Right-Edge Click": @[@"Click right edge", @"Right edge click"],
+            @"Top-Edge Click": @[@"Click top edge", @"Top edge click"],
+            @"Bottom-Edge Click": @[@"Click bottom edge", @"Bottom edge click"],
+            @"Left-Edge Top-Half Click": @[@"Click left edge · top half", @"Left edge click · top half"],
+            @"Left-Edge Bottom-Half Click": @[@"Click left edge · bottom half", @"Left edge click · bottom half"],
+            @"Right-Edge Top-Half Click": @[@"Click right edge · top half", @"Right edge click · top half"],
+            @"Right-Edge Bottom-Half Click": @[@"Click right edge · bottom half", @"Right edge click · bottom half"],
+            @"Top-Edge Left-Half Click": @[@"Click top edge · left half", @"Top edge click · left half"],
+            @"Top-Edge Right-Half Click": @[@"Click top edge · right half", @"Top edge click · right half"],
+            @"Bottom-Edge Left-Half Click": @[@"Click bottom edge · left half", @"Bottom edge click · left half"],
+            @"Bottom-Edge Right-Half Click": @[@"Click bottom edge · right half", @"Bottom edge click · right half"],
+            @"Left-Edge Top-Third Click": @[@"Click left edge · top third", @"Left edge click · top third"],
+            @"Left-Edge Middle-Third Click": @[@"Click left edge · middle third", @"Left edge click · middle third"],
+            @"Left-Edge Bottom-Third Click": @[@"Click left edge · bottom third", @"Left edge click · bottom third"],
+            @"Right-Edge Top-Third Click": @[@"Click right edge · top third", @"Right edge click · top third"],
+            @"Right-Edge Middle-Third Click": @[@"Click right edge · middle third", @"Right edge click · middle third"],
+            @"Right-Edge Bottom-Third Click": @[@"Click right edge · bottom third", @"Right edge click · bottom third"],
+            @"Top-Edge Left-Third Click": @[@"Click top edge · left third", @"Top edge click · left third"],
+            @"Top-Edge Middle-Third Click": @[@"Click top edge · middle third", @"Top edge click · middle third"],
+            @"Top-Edge Right-Third Click": @[@"Click top edge · right third", @"Top edge click · right third"],
+            @"Bottom-Edge Left-Third Click": @[@"Click bottom edge · left third", @"Bottom edge click · left third"],
+            @"Bottom-Edge Middle-Third Click": @[@"Click bottom edge · middle third", @"Bottom edge click · middle third"],
+            @"Bottom-Edge Right-Third Click": @[@"Click bottom edge · right third", @"Bottom edge click · right third"],
+            @"Top-Left-Corner Click": @[@"Click top left corner", @"Top left corner click"],
+            @"Top-Right-Corner Click": @[@"Click top right corner", @"Top right corner click"],
+            @"Bottom-Left-Corner Click": @[@"Click bottom left corner", @"Bottom left corner click"],
+            @"Bottom-Right-Corner Click": @[@"Click bottom right corner", @"Bottom right corner click"],
+            @"Right-Front Tap": @[@"Tap the front right of the mouse", @"Front right tap"],
+            @"One-Swipe-Any": @[@"Swipe with one finger, any direction", @"1-finger swipe"],
+            @"Two-Swipe-Any": @[@"Swipe with two fingers, any direction", @"2-finger swipe"],
+            @"Three-Swipe-Any": @[@"Swipe with three fingers, any direction", @"3-finger swipe"],
+            @"Four-Swipe-Any": @[@"Swipe with four fingers, any direction", @"4-finger swipe"],
+            @"One-Swipe-Left": @[@"Swipe left with one finger", @"1-finger swipe left"],
+            @"One-Swipe-Right": @[@"Swipe right with one finger", @"1-finger swipe right"],
+            @"Two-Swipe-Left": @[@"Swipe left with two fingers", @"2-finger swipe left"],
+            @"Two-Swipe-Right": @[@"Swipe right with two fingers", @"2-finger swipe right"],
+            @"Three-Swipe-Left": @[@"Swipe left with three fingers", @"3-finger swipe left"],
+            @"Three-Swipe-Right": @[@"Swipe right with three fingers", @"3-finger swipe right"],
+            @"Three-Swipe-Up": @[@"Swipe up with three fingers", @"3-finger swipe up"],
+            @"Three-Swipe-Down": @[@"Swipe down with three fingers", @"3-finger swipe down"],
+            @"Four-Swipe-Left": @[@"Swipe left with four fingers", @"4-finger swipe left"],
+            @"Four-Swipe-Right": @[@"Swipe right with four fingers", @"4-finger swipe right"],
+            @"Four-Swipe-Up": @[@"Swipe up with four fingers", @"4-finger swipe up"],
+            @"Four-Swipe-Down": @[@"Swipe down with four fingers", @"4-finger swipe down"],
+            @"Index-To-Pinky": @[@"Brush index toward pinky", @"Brush index to pinky"],
+            @"Pinky-To-Index": @[@"Brush pinky toward index", @"Brush pinky to index"],
         } retain];
     }
-    NSString *phrase = [phrases objectForKey:raw] ?: raw;
-    return functionQualified ? [@"Fn + " stringByAppendingString:phrase] : phrase;
+    NSArray *names = phrases[base];
+    NSString *phrase = names[shorthand ? 1 : 0] ?: base;
+    return [raw hasPrefix:@"Fn+"] ? [@"Fn + " stringByAppendingString:phrase] : phrase;
+}
+
++ (NSString *)humanNameForGesture:(NSString *)raw {
+    return gestureDisplayName(raw, NO);
+}
+
++ (NSString *)shortNameForGesture:(NSString *)raw {
+    return gestureDisplayName(raw, YES);
 }
 
 #pragma mark - Keystroke vocabulary

@@ -17,6 +17,7 @@
 #import "SystemPreferences.h"
 #import "Config.h"
 #import "BindingMapping.h"
+#import "BindingMenuLayout.h"
 #import "GestureFeedback.h"
 #import "SystemGestureClaims.h"
 #import "KeyUtility.h"
@@ -339,7 +340,7 @@ static NSString *describeBinding(NSDictionary *g) {
             if ([step objectForKey:@"WaitMilliseconds"] == nil)
                 actions++;
         }
-        return [NSString stringWithFormat:@"Run sequence (%lu action%@)",
+        return [NSString stringWithFormat:@"Run sequence · %lu action%@",
                 (unsigned long)actions, actions == 1 ? @"" : @"s"];
     }
     NSArray *menuPath = [g objectForKey:@"MenuPath"];
@@ -352,21 +353,11 @@ static NSString *describeBinding(NSDictionary *g) {
     if ([sound length] > 0)
         return [NSString stringWithFormat:@"Play sound \"%@\"", sound];
     NSString *speech = [g objectForKey:@"SpeakText"];
-    if ([speech length] > 0) {
-        const NSUInteger maxLength = 32;
-        NSString *shown = [speech length] > maxLength
-            ? [[speech substringToIndex:maxLength] stringByAppendingString:@"…"]
-            : speech;
-        return [NSString stringWithFormat:@"Say \"%@\"", shown];
-    }
+    if ([speech length] > 0)
+        return [NSString stringWithFormat:@"Say \"%@\"", speech];
     NSString *url = [g objectForKey:@"OpenURL"];
-    if ([url length] > 0) {
-        const NSUInteger maxLength = 52;
-        NSString *shown = [url length] > maxLength
-            ? [[url substringToIndex:maxLength - 1] stringByAppendingString:@"…"]
-            : url;
-        return [@"Open " stringByAppendingString:shown];
-    }
+    if ([url length] > 0)
+        return [@"Open " stringByAppendingString:url];
     if ([[g objectForKey:@"IsAction"] boolValue])
         return [g objectForKey:@"Command"] ?: @"";
 
@@ -399,21 +390,6 @@ static NSString *describeBindingBriefly(NSDictionary *g) {
     NSString *name = [[[NSFileManager defaultManager] displayNameAtPath:[handler path]]
                       stringByDeletingPathExtension];
     return [name length] > 0 ? [@"Open in " stringByAppendingString:name] : full;
-}
-
-// A binding's note as the menu shows it beside the gesture: in parentheses,
-// cut at 40 characters, or empty when the line has no note. The cut lands on
-// a composed-character boundary so an emoji or accented letter at the limit
-// is dropped whole rather than split into a broken glyph.
-static NSString *menuNoteSuffix(NSString *comment) {
-    if ([comment length] == 0)
-        return @"";
-    NSString *shown = comment;
-    if ([comment length] > 40) {
-        NSRange safe = [comment rangeOfComposedCharacterSequenceAtIndex:40];
-        shown = [[comment substringToIndex:safe.location] stringByAppendingString:@"…"];
-    }
-    return [NSString stringWithFormat:@"  (%@)", shown];
 }
 
 // Two levels above the bundle, which is the project root when the app was built
@@ -912,7 +888,7 @@ static BOOL runLaunchctl(NSArray *arguments) {
                                                                   application:application
                                                                       gesture:gestureName];
                 NSString *gestureLabel = [scope stringByAppendingString:
-                                     [Config humanNameForGesture:gestureName]];
+                                     [Config shortNameForGesture:gestureName]];
                 NSString *url = [g objectForKey:@"OpenURL"] ?: @"";
                 NSString *action = describeBindingBriefly(g);
                 [appLines insertObject:@{
@@ -976,31 +952,29 @@ static BOOL runLaunchctl(NSArray *arguments) {
         : @[@[@"Mouse", mouseRows, mouseSkipped],
             @[@"Trackpad", trackpadRows, trackpadSkipped]];
 
-    // The action sits in a right-aligned column, where a menu shows a key
-    // equivalent. One tab stop serves every row so the column lines up across
-    // sections: the widest gesture and note, a gap, then the widest action.
-    NSDictionary *measure = @{NSFontAttributeName: [NSFont menuFontOfSize:0]};
-    CGFloat widestLeft = 0, widestAction = 0;
+    // The paragraph owns the indent and the tab stop, both measured from
+    // its leading margin. Budget for the indent once across all sections.
+    const CGFloat indent = 12;
+    const CGFloat availableWidth = 520 - indent;
+    NSFont *font = [NSFont menuFontOfSize:0];
+    NSDictionary *fontAttributes = @{NSFontAttributeName: font};
+    MGBindingTextMeasure measure = ^CGFloat(NSString *text) {
+        return [text sizeWithAttributes:fontAttributes].width;
+    };
+    CGFloat widestRow = 0;
     for (NSArray *section in sections) {
-        for (NSDictionary *row in section[1]) {
-            NSString *left = [row[@"Gesture"] stringByAppendingString:
-                              menuNoteSuffix(row[@"Comment"])];
-            widestLeft = MAX(widestLeft, [left sizeWithAttributes:measure].width);
-            widestAction = MAX(widestAction, [row[@"Action"] sizeWithAttributes:measure].width);
-        }
+        CGFloat sectionWidth = MGBindingMenuWidth(section[1], availableWidth, measure);
+        widestRow = MAX(widestRow, sectionWidth);
     }
     NSMutableParagraphStyle *columns = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [columns setFirstLineHeadIndent:indent];
+    [columns setHeadIndent:indent];
     [columns setTabStops:@[[[[NSTextTab alloc]
         initWithTextAlignment:NSTextAlignmentRight
-                     location:ceil(widestLeft + 28 + widestAction)
+                     location:indent + widestRow
                       options:@{}] autorelease]]];
-    NSDictionary *strong = @{
-        NSFontAttributeName: [NSFont menuFontOfSize:0],
-        NSForegroundColorAttributeName: [NSColor labelColor],
-        NSParagraphStyleAttributeName: columns,
-    };
     NSDictionary *dim = @{
-        NSFontAttributeName: [NSFont menuFontOfSize:0],
+        NSFontAttributeName: font,
         NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
         NSParagraphStyleAttributeName: columns,
     };
@@ -1018,50 +992,14 @@ static BOOL runLaunchctl(NSArray *arguments) {
 
         [sub addItem:MGMenuSectionHeader(section[0])];
         for (NSDictionary *line in rows) {
-            // The plain title is what assistive technology reads; the
-            // attributed title below is what the menu draws.
-            NSMenuItem *row = [sub addItemWithTitle:[NSString stringWithFormat:@"%@  →  %@",
-                                                     line[@"Gesture"], line[@"Action"]]
-                                             action:NULL
-                                      keyEquivalent:@""];
-            [row setIndentationLevel:1];
-            // The tooltip carries what the row abbreviates: the user's note
-            // in full, as they wrote it, and the URL behind an app name.
-            NSString *comment = line[@"Comment"];
-            NSMutableArray *tips = [NSMutableArray array];
-            if ([line[@"Tooltip"] length] > 0)
-                [tips addObject:line[@"Tooltip"]];
-            else if ([comment length] > 0)
-                [tips addObject:comment];
-            if ([line[@"Detail"] length] > 0)
-                [tips addObject:line[@"Detail"]];
-            if ([tips count] > 0)
-                [row setToolTip:[tips componentsJoinedByString:@"\n"]];
-            // The gesture renders at full label strength. The dimmed note
-            // marks where the user's own words begin, in parentheses at full
-            // menu size because shrunken text read as noise and color alone
-            // cannot carry the boundary.
-            NSMutableAttributedString *title = [[[NSMutableAttributedString alloc]
-                initWithString:line[@"Gesture"] attributes:strong] autorelease];
-            [title appendAttributedString:[[[NSAttributedString alloc]
-                initWithString:[NSString stringWithFormat:@"%@\t%@",
-                                menuNoteSuffix(comment), line[@"Action"]]
-                    attributes:dim] autorelease]];
-            [row setAttributedTitle:title];
+            [sub addItem:MGBindingMenuItem(line, availableWidth, measure, dim)];
         }
-        // The whole row dims where a note only dims its parenthetical, so a
-        // skipped line reads as absent rather than active; the reason it was
-        // skipped rides on the tooltip.
+        // The whole skipped row dims, with the reason in its tooltip.
         for (NSDictionary *placed in skipped) {
             NSMenuItem *row = [sub addItemWithTitle:placed[@"Title"] action:NULL keyEquivalent:@""];
-            [row setIndentationLevel:1];
             [row setToolTip:placed[@"Reason"]];
             NSAttributedString *title = [[[NSAttributedString alloc]
-                initWithString:placed[@"Title"]
-                    attributes:@{
-                        NSFontAttributeName: [NSFont menuFontOfSize:0],
-                        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
-                    }] autorelease];
+                initWithString:placed[@"Title"] attributes:dim] autorelease];
             [row setAttributedTitle:title];
         }
     }

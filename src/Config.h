@@ -107,6 +107,9 @@
 // An engine gesture name phrased as a motion, for display.
 + (NSString *)humanNameForGesture:(NSString *)raw;
 
+// The same motion in the shorthand used by the binding list.
++ (NSString *)shortNameForGesture:(NSString *)raw;
+
 // A keystroke in macOS menu notation, naming any explicit modifier sides.
 + (NSString *)keystrokeDisplayNameForBinding:(NSDictionary *)binding;
 
