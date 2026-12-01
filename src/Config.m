@@ -1042,7 +1042,7 @@ static NSDictionary *parseBinding(NSString *rawValue) {
         NSString *text = resolvedSpeechText([unquoted substringFromIndex:4], NULL);
         if (text == nil)
             return nil;
-        return @{ @"Gesture": @"", @"Command": text, @"SpeakText": text,
+        return @{ @"Gesture": @"", @"Command": @"Speech", @"SpeakText": text,
                   @"IsAction": @YES, @"ModifierFlags": @0, @"KeyCode": @0,
                   @"Enable": @YES };
     }

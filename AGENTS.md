@@ -160,12 +160,13 @@ An expanded binding is a TOML inline table: `gesture = { action = "escape", hapt
 
 Whether updates install on their own is the one setting this file does not own. Sparkle keeps it in the bundle's user defaults, the permission request it raises on second launch writes there, and its documentation asks for no second copy. A TOML key would be a second source of truth for one fact. The menu row reads that state back rather than tracking it, which is also why the row exists: the permission request is asked once and never again, so without the row the answer given there could never be revisited.
 
-Four value forms:
+Bindings can take several forms.
 
 - A keystroke: any modifiers plus one key. Separators may be `+`, `-`, or a space, and modifier symbols may run together with no separator at all.
 - A built-in action. `actionNames` maps each slug to the exact string `dispatchCommand` in `Gesture.m` compares against.
 - A custom URL prefixed with `url:`. The parser validates its scheme, whitespace, and percent escapes while preserving the payload's case. `NSWorkspace` resolves the installed handler when the gesture fires.
 - An executable path prefixed with `script:`. Reload expands `~`, requires an absolute regular executable file, and records the resolved path. `ScriptRunner` launches it directly through its shebang, uses its parent folder as the working directory, discards output, retains it through asynchronous termination, and logs launch failures or nonzero exits. There is no shell parsing, argument syntax, substitution, or interactive shell environment.
+- Spoken words prefixed with `say:`. The parser stores the words in `SpeakText` and sets `Command` to the fixed name `Speech` so the words themselves cannot match a built-in action.
 
 A **substitution** is a named expression in a URL binding that resolves when its gesture fires. Use this term in code and documentation; avoid snippet, variable, and token. The supported forms are `{{clipboard}}`, `{{clipboard|urlencode}}`, and `{{datetime:FORMAT}}`. URL encoding treats the clipboard as one component. Date formats use `NSDateFormatter`, the POSIX locale, and the Mac's local time zone.
 

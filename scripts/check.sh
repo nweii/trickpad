@@ -46,6 +46,10 @@ run_config_check() {
   "$1" "$ROOT/config.default.toml" "$ROOT/config-notes.default.md" "$ROOT/GESTURES.md" "$ROOT/src/jitouch/Jitouch/Gesture.m"
 }
 
+run_speech_binding_check() {
+  "$1" "$ROOT/fixtures/speech-bindings.toml"
+}
+
 run_trace_replay_check() {
   "$1" "$ROOT/fixtures/trace/interaction-replay.synthetic.json"
 }
@@ -95,6 +99,16 @@ run_system_gesture_check() {
 }
 
 run_compiled_check config run_config_check "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/ConfigCheck.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
+engine_dir="$ROOT/src/jitouch/Jitouch"
+app_sources=("$ROOT"/src/*.m "$engine_dir"/*.m)
+app_sources=("${(@)app_sources:#*Check.m}")
+app_sources=("${(@)app_sources:#*/main.m}")
+app_sources=("${(@)app_sources:#*/TraceAnalyzer.m}")
+run_compiled_check speech-binding run_speech_binding_check "${OBJC_FLAGS[@]}" \
+  -I"$engine_dir" -I"$ROOT/third_party/tomlc17" -F"$SDKROOT/System/Library/PrivateFrameworks" \
+  -framework Cocoa -framework Carbon -framework ApplicationServices -framework AudioToolbox \
+  -framework AVFAudio -framework IOKit -framework ScriptingBridge -framework MultitouchSupport \
+  "${(@)app_sources:#*/Gesture.m}" "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/SpeechBindingCheck.m"
 run_compiled_check key-event run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices "$ROOT/src/KeyEventSequence.m" "$ROOT/src/KeyEventSequenceCheck.m"
 run_compiled_check held-modifier run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldModifierLifecycleCheck.m"
 run_compiled_check held-keystroke run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycleCheck.m"

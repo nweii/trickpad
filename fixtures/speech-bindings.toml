@@ -1,0 +1,9 @@
+[MOUSE]
+three-finger-tap = "say:Next Tab"
+two-finger-click = "middle-click"
+three-finger-click = "say:Middle Click"
+
+[TRACKPAD]
+three-finger-tap = "next-tab"
+three-finger-click = "say:Mouse Button 4"
+four-finger-click = "mouse-4"
