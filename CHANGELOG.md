@@ -12,6 +12,12 @@
 
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Bind a gesture on both Magic Mouse and trackpad with `[SHARED]`, or in one app with `[SHARED."App"]`. Override individual gestures in a device table. Earlier builds report `[SHARED]` as an unknown section and skip its bindings.
+
 ## 0.14.2
 
 Released 2026-11-30.

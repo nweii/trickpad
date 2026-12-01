@@ -60,9 +60,9 @@ An official packaged build requires the Gatekeeper steps above. Building from so
 
 | Device | Gesture | Write this | Sends |
 |---|---|---|---|
-| Magic Mouse | Rest your middle finger, tap to its left with your index | `hold-right-tap-left` | Return |
+| Mouse and trackpad | Hold one finger and tap to its right | `hold-left-tap-right` | Return |
+| Mouse and trackpad | Hold one finger and tap to its left | `hold-right-tap-left` | Escape |
 | Magic Mouse | Tap with two fingers | `two-finger-tap` | Middle click |
-| Magic Trackpad | Rest one finger, tap to its left with another | `hold-right-tap-left` | Return |
 
 ## Change the gestures
 
@@ -75,24 +75,27 @@ Choose **Edit Settings** from the menu bar item, or edit the configuration direc
 The folder also contains an `AGENTS.md` that explains the format to coding agents. The configuration looks like this:
 
 ```toml
+[SHARED]
+hold-left-tap-right = "return"
+hold-right-tap-left = "escape"
+
 [MOUSE]
-
-hold-right-tap-left = "return"
-two-finger-tap = "middle-click"
-
+two-finger-tap = { action = "middle-click", defer = true }
 
 [TRACKPAD]
-
 hold-left-tap-right = "cmd+shift+a"
 three-finger-tap = "url:obsidian://daily"
 four-finger-tap = "url:things:///add?title={{clipboard|urlencode}}"
 
+[SHARED."Final Cut Pro"]
+hold-right-tap-left = "space"
 
 [TRACKPAD."Final Cut Pro"]
-
 three-finger-tap = { haptic = false }
 four-finger-tap = "off"
 ```
+
+Use `[SHARED]` for a gesture on both devices. A device table can override it for one device. To change the gesture in one app, use `[SHARED."App"]` for both devices or a device app table for the most specific override.
 
 Pick **Reload Settings** from the menu bar to apply a change. No rebuild is needed. The menu's binding row reports how many bindings loaded and whether any lines were skipped, and its submenu lists every global and application-specific binding. **About Trickpad** > **Diagnostics** opens recent logs or copies a concise state summary.
 

@@ -148,13 +148,13 @@ The app is ad-hoc signed rather than notarized, so anyone installing the officia
 
 The folder is seeded from two files at the project root: `config.default.toml` becomes the user-owned `config.toml`, and `config-notes.default.md` becomes the app-managed `AGENTS.md`. `start.sh`, `install-login-agent.sh`, and the app create `config.toml` only when missing and atomically refresh `AGENTS.md` from the running version. An optional user-owned `AGENTS.local.md` survives updates.
 
-The file is TOML, parsed by the vendored `tomlc17` parser pinned under `third_party/tomlc17`. Strings are quoted and comments begin with `#` outside a string. `[MOUSE]` and `[TRACKPAD]` group bindings; general settings belong in `[GENERAL]`. TOML tables and keys cannot repeat. Device prefixes are not part of the format. Invalid TOML rejects the reload rather than applying a partial file.
+The file is TOML, parsed by the vendored `tomlc17` parser pinned under `third_party/tomlc17`. Strings are quoted and comments begin with `#` outside a string. `[SHARED]` supplies bindings for both devices. `[MOUSE]` and `[TRACKPAD]` supply device bindings. General settings belong in `[GENERAL]`. TOML tables and keys cannot repeat. Device prefixes are not part of the format. Invalid TOML rejects the reload rather than applying a partial file.
 
-`[MOUSE."Application"]` and `[TRACKPAD."Application"]` limit the bindings below them to one application. The quoted selector may be its display name or exact bundle identifier. Application bindings override the device-global binding for the same gesture. `"off"` excludes a global binding in that application.
+`[SHARED."App"]`, `[MOUSE."App"]`, and `[TRACKPAD."App"]` limit bindings to one application. Use the same selector in shared and device app tables. A display name and a bundle identifier remain separate scopes. Within each canonical gesture and Fn layer, the device app table takes precedence over the shared app table, then the device global table, then `[SHARED]`. Any layer may specify `"off"`.
 
-`inherit = false` in an application table stops that table from using any device-global bindings. The table's own bindings still dispatch, and inheritance remains enabled for the other device unless its application table also disables it.
+`inherit = false` blocks fallback to global bindings. A shared app table sets this for both devices. An explicit `inherit` in a device app table overrides it for that device. Explicit app bindings still apply.
 
-An expanded binding is a TOML inline table: `gesture = { action = "escape", haptic = false }`. `action` is required globally and may be omitted in an application scope to inherit the global action. `defer` is valid only for single-tap gestures. `haptic` is valid only for trackpad bindings and overrides `haptic-feedback` for that binding.
+An expanded binding is a TOML inline table such as `gesture = { action = "escape", haptic = false }`. An explicit action replaces the lower binding and its options. An app entry may omit `action` to override options on the next applicable binding, including an exclusion. Global entries require an action. `defer` is valid only for single-tap gestures. `haptic` overrides `haptic-feedback` in trackpad and shared bindings and applies only to the trackpad.
 
 `config-version` identifies the file format and is currently `3`. A missing version means the current format while the project is in alpha. An unsupported value rejects the entire reload so another format cannot be partially reinterpreted.
 
@@ -177,7 +177,7 @@ Unknown schema keys are skipped and reported after TOML parsing succeeds.
 
 A `<count>-finger-double-tap` slug has no recognizer. The single tap's recognizer runs twice, and `dispatchCommand` opens one pending window per gesture through `MGDeferredGestureDispatcher`: a repeat inside `[NSEvent doubleClickInterval]` drops any pending single action and dispatches the double-tap binding instead. `Config doubleTapGestureName:` is the one map from a tap to its double, and the sequence dispatchers treat a tap whose only binding is its double tap as bound. A double tap bound alone delays nothing, since the window carries no pending action. A single tap that must coexist with its own double tap needs `defer = true`, the same option that already lets it coexist with a double tap macOS claims. Triple taps do not exist.
 
-`mouseGestureSlugs` and `trackpadGestureSlugs` hold the gesture vocabulary. One slug may bind several engine names that differ only by how far apart two fingers land. The two devices keep separate tables, enable flags, and vocabularies, so a binding on one does not reach the other.
+`mouseGestureSlugs` and `trackpadGestureSlugs` hold the gesture vocabulary. A shared spelling must resolve to the same canonical slug in both catalogs. Each device expands the winning declaration into its own engine names, including near and far tap variants. `BindingCount` counts each active source declaration once. System gesture conflicts identify the physical device.
 
 Every engine name a slug reaches needs a phrase in `humanNameForGesture:`, or the menu's binding list falls back to the engine's internal name.
 

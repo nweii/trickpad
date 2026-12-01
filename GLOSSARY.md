@@ -7,7 +7,7 @@ Maps Magic Mouse and Magic Trackpad multi-touch gestures to keystrokes, built-in
 ### Bindings and actions
 
 **Binding**:
-One configuration line that pairs a gesture with an action: the gesture slug on the left of `=`, the binding value on the right. Bindings live under a device table (`[MOUSE]` or `[TRACKPAD]`) or an application scope within one.
+One configuration line that pairs a gesture with an action: the gesture slug on the left of `=`, the binding value on the right. A binding in `[SHARED]` applies to both devices. A device table (`[MOUSE]` or `[TRACKPAD]`) can override it. An application table limits a binding to one app, as in `[SHARED."Finder"]` for both devices or `[MOUSE."Finder"]` for the mouse.
 
 **Action**:
 What Trickpad does when a bound gesture fires. The reader-facing umbrella for everything a binding value can name: a keystroke, a built-in action, a custom URL, an executable script, a system sound, spoken words, or a sequence of these.
