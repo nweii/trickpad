@@ -125,6 +125,7 @@ run_compiled_check menu-command-runner run_without_arguments -fblocks "${OBJC_FL
 run_compiled_check script-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ScriptRunner.m" "$ROOT/src/ScriptRunnerCheck.m"
 run_shell_check publish "$ROOT/scripts/publish-check.sh"
 run_shell_check publishing-credentials "$ROOT/scripts/publishing-credentials-check.sh"
+run_shell_check storefront "$ROOT/scripts/storefront-check.sh"
 
 if [[ -n "$CHECK_FILTER" ]]; then
   (( CHECK_COUNT > 0 )) || { echo "unknown CHECK_FILTER: $CHECK_FILTER" >&2; exit 1; }
