@@ -133,6 +133,7 @@ run_compiled_check trackpad-interaction run_without_arguments "${OBJC_FLAGS[@]}"
 run_compiled_check system-gesture run_system_gesture_check -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/SystemGestureClaims.m" "$ROOT/src/SystemGestureClaimsCheck.m"
 run_compiled_check binding-mapping run_without_arguments "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/BindingMapping.m" "$ROOT/src/BindingMappingCheck.m"
 run_compiled_check binding-feedback run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/BindingFeedback.m" "$ROOT/src/BindingFeedbackCheck.m"
+run_compiled_check binding-menu-layout run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Cocoa "$ROOT/src/BindingMenuLayout.m" "$ROOT/src/BindingMenuLayoutCheck.m"
 run_compiled_check menu-path run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MenuPath.m" "$ROOT/src/MenuPathCheck.m"
 run_compiled_check menu-command-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation -framework AppKit -framework ApplicationServices "$ROOT/src/MenuPath.m" "$ROOT/src/MenuCommandRunner.m" "$ROOT/src/MenuCommandRunnerCheck.m"
 run_compiled_check script-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ScriptRunner.m" "$ROOT/src/ScriptRunnerCheck.m"
@@ -359,7 +360,7 @@ source_has 'MGApplicationScopeCacheObserveApplicationActivation();' "$APP_SRC" |
 
 source_has 'dispatchSequence:sequence' "$GESTURE_SRC" ||
   gesture_fail "sequence bindings do not dispatch through SequenceDispatcher"
-source_has 'Run sequence (%lu action%@)' "$APP_SRC" ||
+source_has 'Run sequence · %lu action%@' "$APP_SRC" ||
   gesture_fail "Current Gestures does not summarize sequence bindings"
 source_has 'return runMenuStep(step, gesture);' "$GESTURE_SRC" ||
   gesture_fail "menu steps do not run through the sequence step handler"
