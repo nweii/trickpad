@@ -64,6 +64,10 @@ done
 
 print -r -- "$method $url" >> "$TRICKPAD_PUBLISH_TEST_REQUEST_LOG"
 name="${url##*/}"
+# An HTTP request addresses the object whose key is the decoded URL path.
+if [[ "$name" == *%* ]]; then
+  name="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' "$name")"
+fi
 if [[ "$url" == *'.r2.cloudflarestorage.com/'* ]]; then
   store="$TRICKPAD_PUBLISH_TEST_REMOTE_DIR"
 else
@@ -205,6 +209,15 @@ fi
 DEV_UPDATES_DIR="$WORK_ROOT/updates-dev"
 mkdir -p "$DEV_UPDATES_DIR"
 printf 'dev-archive\n' > "$DEV_UPDATES_DIR/Trickpad-Dev-202611161700.zip"
+DEV_DELTA="Trickpad Dev202611161700-202611161600.delta"
+DEV_DELTA_URL="https://updates.thirdwind.fyi/trickpad/9zvff4/dev/Trickpad%20Dev202611161700-202611161600.delta"
+printf 'dev-delta\n' > "$DEV_UPDATES_DIR/$DEV_DELTA"
+DEV_DELTA_LENGTH="$(stat -f %z "$DEV_UPDATES_DIR/$DEV_DELTA")"
+# Exercise a literal percent escape, plus, UTF-8, and a tab inside a filename.
+OTHER_DELTA=$'Trickpad\t%20+Café[2]-1700-1500.delta'
+OTHER_DELTA_URL="${DEV_DELTA_URL%/*}/Trickpad%09%2520+Caf%c3%a9%5B2%5D-1700-1500.delta"
+printf 'older-dev-delta\n' > "$DEV_UPDATES_DIR/$OTHER_DELTA"
+OTHER_DELTA_LENGTH="$(stat -f %z "$DEV_UPDATES_DIR/$OTHER_DELTA")"
 DEV_ARCHIVE_LENGTH="$(stat -f %z "$DEV_UPDATES_DIR/Trickpad-Dev-202611161700.zip")"
 cat > "$DEV_UPDATES_DIR/appcast.xml" <<XML
 <?xml version="1.0"?>
@@ -214,6 +227,10 @@ cat > "$DEV_UPDATES_DIR/appcast.xml" <<XML
       <sparkle:version>202611161700</sparkle:version>
       <sparkle:shortVersionString>1.0.1-dev</sparkle:shortVersionString>
       <enclosure url="https://updates.thirdwind.fyi/trickpad/9zvff4/dev/Trickpad-Dev-202611161700.zip" length="$DEV_ARCHIVE_LENGTH" />
+      <sparkle:deltas>
+        <enclosure url="$DEV_DELTA_URL" sparkle:deltaFrom="202611161600" length="$DEV_DELTA_LENGTH" />
+        <enclosure url="$OTHER_DELTA_URL" sparkle:deltaFrom="202611161500" length="$OTHER_DELTA_LENGTH" />
+      </sparkle:deltas>
     </item>
   </channel>
 </rss>
@@ -239,4 +256,35 @@ if grep -q '^PUT .*/trickpad/9zvff4/appcast.xml$' "$REQUEST_LOG"; then
   exit 1
 fi
 
+cmp "$DEV_UPDATES_DIR/$DEV_DELTA" "$REMOTE_DIR/$DEV_DELTA"
+cmp "$DEV_UPDATES_DIR/$OTHER_DELTA" "$REMOTE_DIR/$OTHER_DELTA"
+for url in "$DEV_DELTA_URL" "$OTHER_DELTA_URL"; do
+  awk -v url="$url" -v key="${url#https://updates.thirdwind.fyi/}" '
+    $1 == "PUT" && $2 ~ /\.r2\.cloudflarestorage\.com\// &&
+      substr($2, index($2, "/thirdwind-updates/")) == "/thirdwind-updates/" key { uploaded = 1 }
+    uploaded && $0 == "GET " url { read_back = 1 }
+    /^PUT .*\/dev\/appcast\.xml$/ && read_back { verified_before_feed = 1 }
+    verified_before_feed && $0 == "GET " url { verified_after_feed = 1 }
+    END { exit !verified_after_feed }
+  ' "$REQUEST_LOG" || {
+    echo "publish check: missing Dev delta upload or public read-back for $url" >&2
+    exit 1
+  }
+done
+
+verify_package_files() {
+  python3 "$ROOT/scripts/appcast-files.py" "$DEV_UPDATES_DIR/appcast.xml" "${DEV_DELTA_URL%/*}"
+}
+package_paths="$(verify_package_files)"
+grep -Fxq "$DEV_UPDATES_DIR/$DEV_DELTA" <<< "$package_paths" || {
+  echo "publish check: package verification did not list the Dev delta's local path" >&2
+  exit 1
+}
+mv "$DEV_UPDATES_DIR/$DEV_DELTA" "$DEV_UPDATES_DIR/${DEV_DELTA_URL##*/}"
+if verify_package_files > "$WORK_ROOT/missing-delta.out" 2>&1; then
+  echo "publish check: package verification accepted a missing Dev delta" >&2
+  exit 1
+fi
+
+echo "Dev delta paths, R2 keys, and public read-back passed"
 echo "publish check passed"

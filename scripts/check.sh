@@ -46,6 +46,10 @@ run_config_check() {
   "$1" "$ROOT/config.default.toml" "$ROOT/config-notes.default.md" "$ROOT/GESTURES.md" "$ROOT/src/jitouch/Jitouch/Gesture.m"
 }
 
+run_speech_binding_check() {
+  "$1" "$ROOT/fixtures/speech-bindings.toml"
+}
+
 run_trace_replay_check() {
   "$1" "$ROOT/fixtures/trace/interaction-replay.synthetic.json"
 }
@@ -95,6 +99,16 @@ run_system_gesture_check() {
 }
 
 run_compiled_check config run_config_check "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/ConfigCheck.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
+engine_dir="$ROOT/src/jitouch/Jitouch"
+app_sources=("$ROOT"/src/*.m "$engine_dir"/*.m)
+app_sources=("${(@)app_sources:#*Check.m}")
+app_sources=("${(@)app_sources:#*/main.m}")
+app_sources=("${(@)app_sources:#*/TraceAnalyzer.m}")
+run_compiled_check speech-binding run_speech_binding_check "${OBJC_FLAGS[@]}" \
+  -I"$engine_dir" -I"$ROOT/third_party/tomlc17" -F"$SDKROOT/System/Library/PrivateFrameworks" \
+  -framework Cocoa -framework Carbon -framework ApplicationServices -framework AudioToolbox \
+  -framework AVFAudio -framework IOKit -framework ScriptingBridge -framework MultitouchSupport \
+  "${(@)app_sources:#*/Gesture.m}" "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/SpeechBindingCheck.m"
 run_compiled_check key-event run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices "$ROOT/src/KeyEventSequence.m" "$ROOT/src/KeyEventSequenceCheck.m"
 run_compiled_check held-modifier run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldModifierLifecycleCheck.m"
 run_compiled_check held-keystroke run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycleCheck.m"
@@ -132,11 +146,13 @@ run_compiled_check trackpad-interaction run_without_arguments "${OBJC_FLAGS[@]}"
 run_compiled_check system-gesture run_system_gesture_check -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/SystemGestureClaims.m" "$ROOT/src/SystemGestureClaimsCheck.m"
 run_compiled_check binding-mapping run_without_arguments "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/BindingMapping.m" "$ROOT/src/BindingMappingCheck.m"
 run_compiled_check binding-feedback run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/BindingFeedback.m" "$ROOT/src/BindingFeedbackCheck.m"
+run_compiled_check binding-menu-layout run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Cocoa "$ROOT/src/BindingMenuLayout.m" "$ROOT/src/BindingMenuLayoutCheck.m"
 run_compiled_check menu-path run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MenuPath.m" "$ROOT/src/MenuPathCheck.m"
 run_compiled_check menu-command-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation -framework AppKit -framework ApplicationServices "$ROOT/src/MenuPath.m" "$ROOT/src/MenuCommandRunner.m" "$ROOT/src/MenuCommandRunnerCheck.m"
 run_compiled_check script-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ScriptRunner.m" "$ROOT/src/ScriptRunnerCheck.m"
 run_shell_check publish "$ROOT/scripts/publish-check.sh"
 run_shell_check publishing-credentials "$ROOT/scripts/publishing-credentials-check.sh"
+run_shell_check storefront "$ROOT/scripts/storefront-check.sh"
 
 if [[ -n "$CHECK_FILTER" ]]; then
   (( CHECK_COUNT > 0 )) || { echo "unknown CHECK_FILTER: $CHECK_FILTER" >&2; exit 1; }
@@ -358,7 +374,7 @@ source_has 'MGApplicationScopeCacheObserveApplicationActivation();' "$APP_SRC" |
 
 source_has 'dispatchSequence:sequence' "$GESTURE_SRC" ||
   gesture_fail "sequence bindings do not dispatch through SequenceDispatcher"
-source_has 'Run sequence (%lu action%@)' "$APP_SRC" ||
+source_has 'Run sequence · %lu action%@' "$APP_SRC" ||
   gesture_fail "Current Gestures does not summarize sequence bindings"
 source_has 'return runMenuStep(step, gesture);' "$GESTURE_SRC" ||
   gesture_fail "menu steps do not run through the sequence step handler"
