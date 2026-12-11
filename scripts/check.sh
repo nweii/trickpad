@@ -113,6 +113,19 @@ run_compiled_check key-event run_without_arguments "${OBJC_FLAGS[@]}" -framework
 run_compiled_check held-modifier run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldModifierLifecycleCheck.m"
 run_compiled_check held-keystroke run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices -framework Carbon "$ROOT/src/HeldModifierLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycle.m" "$ROOT/src/HeldKeystrokeLifecycleCheck.m"
 run_compiled_check deferred-gesture run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/DeferredGestureDispatcher.m" "$ROOT/src/DeferredGestureDispatcherCheck.m"
+run_compiled_check deferred-tap-cancellation run_without_arguments -fblocks "${OBJC_FLAGS[@]}" \
+  -I"$ROOT/src/jitouch/Jitouch" -I"$ROOT/third_party/tomlc17" -F"$SDKROOT/System/Library/PrivateFrameworks" \
+  -framework Cocoa -framework Carbon -framework ApplicationServices -framework AVFAudio -framework AudioToolbox \
+  -framework IOKit -framework MultitouchSupport \
+  "$ROOT/src/DeferredTapCancellationCheck.m" "$ROOT/src/jitouch/Jitouch/Settings.m" \
+  "$ROOT/src/DeferredGestureDispatcher.m" "$ROOT/src/SequenceDispatcher.m" "$ROOT/src/MenuCommandRunner.m" \
+  "$ROOT/src"/{BindingFeedback,ContactTapRecognizer,ContactOnsetTracker,GestureFeedback,GestureSequence}.m \
+  "$ROOT/src"/{HeldKeystrokeLifecycle,HeldModifierLifecycle,InputModifierState,KeyEventSequence}.m \
+  "$ROOT/src"/{MouseButtonEventReplacement,MouseButtonLifecycle,MouseClickInteraction,MouseContactFilter}.m \
+  "$ROOT/src"/{TraceRecorder,TrackpadInteraction}.m \
+  "$ROOT/src/jitouch/Jitouch"/{KeyUtility,CursorView,SizeHistory,MultitouchDeviceLifecycle}.m \
+  "$ROOT/src/Config.m" "$ROOT/src/ApplicationScopeCache.m" "$ROOT/src/MenuPath.m" \
+  "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
 run_compiled_check sequence-dispatcher run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/SequenceDispatcher.m" "$ROOT/src/SequenceDispatcherCheck.m"
 run_compiled_check contact-tap run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ContactTapRecognizer.m" "$ROOT/src/ContactTapRecognizerCheck.m"
 run_compiled_check application-scope run_without_arguments "${OBJC_FLAGS[@]}" -framework Cocoa "$ROOT/src/ApplicationScopeCache.m" "$ROOT/src/ApplicationScopeCacheCheck.m"
@@ -383,14 +396,14 @@ source_has 'MGGestureFeedbackSetAnchor(theItem);' "$APP_SRC" ||
   gesture_fail "gesture feedback is not anchored to the menu bar icon"
 source_has '@"Menu: "' "$APP_SRC" ||
   gesture_fail "Current Gestures does not summarize menu bindings"
-source_section_has 'MGCancelRunningMenuSteps();' "$GESTURE_SRC" '/^void cancelPendingGestureSequences(void)/,/^}/' ||
+source_section_has 'MGCancelRunningMenuSteps();' "$GESTURE_SRC" '/^void cancelPendingGestureActions(void)/,/^}/' ||
   gesture_fail "cancelling pending sequences does not stop a running menu step"
 source_has '"$ROOT/src/MenuCommandRunner.m"' "$ROOT/scripts/build.sh" &&
   source_has '"$ROOT/src/MenuPath.m"' "$ROOT/scripts/build.sh" ||
   gesture_fail "the app build omits a menu source"
-source_section_has 'cancelPendingGestureSequences();' "$ROOT/src/jitouch/Jitouch/Settings.m" '/+ (void)loadSettings2:/,/^}/' ||
+source_section_has 'cancelPendingGestureActions();' "$ROOT/src/jitouch/Jitouch/Settings.m" '/+ (void)loadSettings2:/,/^}/' ||
   gesture_fail "a configuration reload does not cancel pending sequence steps"
-source_section_has 'cancelPendingGestureSequences();' "$GESTURE_SRC" '/^void turnOffGestures()/,/^}/' ||
+source_section_has 'cancelPendingGestureActions();' "$GESTURE_SRC" '/^void turnOffGestures()/,/^}/' ||
   gesture_fail "turning gestures off does not cancel pending sequence steps"
 
 source_has 'NSWorkspaceDidWakeNotification' "$APP_SRC" || wake_fail "the app does not observe wake notifications"

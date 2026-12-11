@@ -211,7 +211,7 @@ static int notSynchronize;
     if (!newSettings)
         return;
 
-    cancelPendingGestureSequences();
+    cancelPendingGestureActions();
 
     if (settings != newSettings) {
         [settings release];

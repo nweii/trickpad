@@ -26,4 +26,7 @@ typedef void (^MGDeferredGestureScheduler)(NSTimeInterval delay, dispatch_block_
                   repeat:(dispatch_block_t)repeatAction;
 - (void)cancelGestureKey:(NSString *)key;
 
+// Closes every pending window, discarding its action and repeat eligibility.
+- (void)cancelAll;
+
 @end

@@ -45,7 +45,7 @@ If the user wants ideas, find a few concrete options that fit their workflow:
 - To confirm a gesture that still does its real work, you could add `sound` or `say` as a binding option: `{ action = "cmd+shift+4", sound = "Glass" }`. A Magic Mouse has no haptic feedback, so this is the only way to feel or hear one of its gestures fire.
 - A TOML array runs binding values in order: `["ctrl+space", "p"]`. An element can be a keystroke, action, URL, script, sound, or speech binding. `wait:MS` pauses before the next element, and all waits in one sequence can total up to 3000 ms. Use `script:` for longer work. An expanded binding can put the array in `action` beside its normal options. A second sequence waits for the first to finish. Reloading settings or turning Trickpad off drops queued sequences and steps that have not started.
 
-Use a bare swipe when its action does not depend on direction. Use `defer = true` when a single tap and its matching double tap both have bindings.
+Use a bare swipe when its action does not depend on direction. Use `defer = true` when a single tap and its matching double tap both have bindings. Applying settings or turning Trickpad off cancels any tap still waiting for a second tap.
 
 Area clicks replace the native click inside their bound regions. Prefer a few separated edges or corners that the user does not click during ordinary pointing. An area click needs one contact, so tell the user to lift resting fingers and the palm. Check whether macOS assigns secondary click to a proposed bottom corner. If a user misses a region, increase its size one step at a time. Edge regions and corners stop at separate maximum sizes. Read `GESTURES.md` for the current values and limits.
 
