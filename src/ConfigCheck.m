@@ -1803,14 +1803,12 @@ int main(void) {
             for (NSString *required in @[
                 @"MGMouseButtonDeviceFromEngineDevice(TRACKPAD)",
                 @"MGMouseButtonDeviceFromEngineDevice(device)",
-                @"MGMouseButtonLifecycleShouldRewriteMouseDown",
+                @"beginHeldMouseButton(",
                 @"MGMouseButtonLifecycleShouldDispatchOnMouseUp",
-                @"MGMouseButtonLifecycleShouldRewriteDrag",
+                @"rewriteHeldMouseButtonDrag(",
                 @"MGMouseButtonLifecycleHoldingButtonNumber",
-                @"MGMouseButtonLifecycleEnd(&mouseButtonLifecycle)",
-                @"releaseHeldMouseButton();",
-                @"replaceMouseButtonEvent(",
-                @"kCGEventOtherMouseDragged",
+                @"MGMouseButtonLifecycleEnd(",
+                @"replaceMouseButtonEventAtLocation(",
             ]) {
                 if ([clickCallback rangeOfString:required].location == NSNotFound)
                     fail(@"physical clicks use the shared mouse-button lifecycle",
@@ -1838,7 +1836,9 @@ int main(void) {
                          required, @"missing");
             }
             if (stringOccurrenceCount(
-                    clickCallback, @"return replaceMouseButtonEvent(") != 4 ||
+                    clickCallback, @"beginHeldMouseButton(") != 2 ||
+                stringOccurrenceCount(
+                    clickCallback, @"rewriteHeldMouseButtonDrag(") != 2 ||
                 stringOccurrenceCount(
                     clickCallback,
                     @"return replaceMouseButtonEventAtLocation(") != 1)
@@ -1856,10 +1856,6 @@ int main(void) {
             for (NSString *reset in @[@"static void turnOffTrackpad",
                                        @"static void turnOffMagicMouse"]) {
                 NSString *body = section(engine, reset, @"\n}");
-                if (body == nil ||
-                    [body rangeOfString:@"releaseHeldMouseButton();"].location == NSNotFound)
-                    fail(@"a device reset releases a held mouse button",
-                         reset, @"no release");
                 if (body == nil ||
                     [body rangeOfString:@"releaseHeldKeystroke();"].location == NSNotFound)
                     fail(@"a device reset releases a held keystroke",

@@ -98,6 +98,19 @@ run_system_gesture_check() {
   "$SYSTEM_GESTURE_OUT"
 }
 
+run_gesture_button_ownership_check() {
+  # Link the engine with a recording event sink and the check's own main.
+  setopt localoptions extendedglob
+  run_compiled_check gesture-button-ownership run_without_arguments "${OBJC_FLAGS[@]}" \
+    -I"$ROOT/src/jitouch/Jitouch" -I"$ROOT/third_party/tomlc17" \
+    -F"$SDKROOT/System/Library/PrivateFrameworks" -framework MultitouchSupport \
+    -framework Cocoa -framework Carbon -framework ApplicationServices -framework IOKit \
+    -framework ScriptingBridge -framework AudioToolbox -framework AVFAudio \
+    "$ROOT"/src/*.m~(*/main.m|*/TraceAnalyzer.m|*Check.m) \
+    "$ROOT"/src/jitouch/Jitouch/*.m~(*/main.m|*/Gesture.m) \
+    "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/GestureButtonOwnershipCheck.m"
+}
+
 run_compiled_check config run_config_check "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/ConfigCheck.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
 engine_dir="$ROOT/src/jitouch/Jitouch"
 app_sources=("$ROOT"/src/*.m "$engine_dir"/*.m)
@@ -123,6 +136,7 @@ run_compiled_check single-instance run_without_arguments "${OBJC_FLAGS[@]}" -fra
 run_compiled_check mouse-contact-filter run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MouseContactFilter.m" "$ROOT/src/MouseContactFilterCheck.m"
 run_compiled_check contact-onset-tracker run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ContactOnsetTracker.m" "$ROOT/src/ContactOnsetTrackerCheck.m"
 run_compiled_check mouse-button-lifecycle run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MouseButtonLifecycle.m" "$ROOT/src/MouseButtonLifecycleCheck.m"
+run_gesture_button_ownership_check
 run_compiled_check mouse-button-event-replacement run_without_arguments "${OBJC_FLAGS[@]}" -framework ApplicationServices "$ROOT/src/MouseButtonEventReplacement.m" "$ROOT/src/MouseButtonEventReplacementCheck.m"
 run_compiled_check mouse-click-interaction run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MouseClickInteraction.m" "$ROOT/src/MouseClickInteractionCheck.m"
 run_compiled_check trace-recorder run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/TraceRecorder.m" "$ROOT/src/TraceRecorderCheck.m"
