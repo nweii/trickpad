@@ -39,13 +39,13 @@ If the user wants ideas, find a few concrete options that fit their workflow:
 - Consider existing bindings, comfort and repeatability, mnemonic fit, and how consequential the action is.
 - When a consequential action (submit, save, delete, send, or anything similar) is headed for a gesture that misfires more easily — taps especially — raise the risk with the user and suggest a hold gesture as the safer default, then respect their choice. What counts as consequential depends on the user, their apps, and their other bindings, so ask rather than refuse.
 - Use an application-specific binding when a gesture makes sense in one app or would conflict elsewhere.
-- Set `inherit = false` in an application table when that app must ignore every device-global binding. Bindings in the application table still apply. Set it separately for the mouse and trackpad.
+- Set `inherit = false` in `[SHARED."App"]` to block fallback to global bindings on both devices in that app. Explicit app bindings still apply. An `inherit` setting in a device app table overrides the shared setting for that device.
 - Add `fn_` before a gesture name to make that binding run only while the physical Fn key is held. `function_` is an alias. Quoted `"fn+gesture"` and `"function+gesture"` keys are equivalent. Prefer `fn_` when writing a new binding. The same gesture does not need an ordinary binding.
 - `sound:NAME` (a system sound such as `sound:Glass`) and `say:WORDS` play or speak and do nothing else. They are ordinary binding values, useful for whatever the user wants them for; checking that a gesture fires at all is the obvious one. Speech can name the gesture, so several such bindings stay distinguishable by ear.
 - To confirm a gesture that still does its real work, you could add `sound` or `say` as a binding option: `{ action = "cmd+shift+4", sound = "Glass" }`. A Magic Mouse has no haptic feedback, so this is the only way to feel or hear one of its gestures fire.
 - A TOML array runs binding values in order: `["ctrl+space", "p"]`. An element can be a keystroke, action, URL, script, sound, or speech binding. `wait:MS` pauses before the next element, and all waits in one sequence can total up to 3000 ms. Use `script:` for longer work. An expanded binding can put the array in `action` beside its normal options. A second sequence waits for the first to finish. Reloading settings or turning Trickpad off drops queued sequences and steps that have not started.
 
-Use a bare swipe when its action does not depend on direction. Use `defer = true` when a single tap and its matching double tap both have bindings.
+Use a bare swipe when its action does not depend on direction. A directional swipe wins over its bare family name across all tables, even when the direction is shared and the family is device-specific. Use `defer = true` on a single tap when the same device also has a binding for its double tap.
 
 Area clicks replace the native click inside their bound regions. Prefer a few separated edges or corners that the user does not click during ordinary pointing. An area click needs one contact, so tell the user to lift resting fingers and the palm. Check whether macOS assigns secondary click to a proposed bottom corner. If a user misses a region, increase its size one step at a time. Edge regions and corners stop at separate maximum sizes. Read `GESTURES.md` for the current values and limits.
 
@@ -107,6 +107,10 @@ If a recommendation carries a risk, tell the user plainly what could collide and
 ## Edit and apply settings
 
 Read the relevant part of `config.toml` before editing. Make the smallest valid TOML change that accomplishes the request. Keep all bindings for the same device and application together because TOML table headings cannot repeat.
+
+Check that the installed version supports `[SHARED]` before suggesting consolidation. When both devices bind the same gesture in the same scope and Fn layer, offer to combine the lines if their actions, options, and comments agree. Use `[SHARED]` globally or `[SHARED."App"]` in one app. Use the same selector in shared and device app tables. A display name and a bundle identifier create separate scopes even when they name the same app.
+
+For a given gesture and Fn layer, the device app table wins, followed by the shared app table, the device table, and then `[SHARED]`. An explicit action replaces the lower binding and its options. An app binding with only options inherits the next applicable action, including `"off"`. A shared binding accepts only gestures both devices recognize. Its `haptic` option applies only to the trackpad.
 
 After an edit, confirm the exact lines changed. Trickpad has no supported command-line configuration reload. Do not send `SIGHUP`; it rebuilds touch-device registration without rereading `config.toml`. If the user asked to apply the change, restart Trickpad. Otherwise, tell them to choose **Reload Settings** from the menu bar.
 

@@ -863,25 +863,16 @@ static BOOL runLaunchctl(NSArray *arguments) {
         }
     }
 
-    // Each device's live bindings in file order. A row's Key is the gesture
-    // and its whole mapping, so two devices' rows with equal keys are one
-    // binding the user wrote twice. The displayed action abbreviates, so it
-    // cannot serve as the key.
+    // Each device's live bindings in file order. The displayed action
+    // abbreviates sequences, so it cannot serve as the mapping key.
     NSMutableArray *deviceRows = [NSMutableArray array];
     for (NSArray *pair in sources) {
         NSMutableArray *lines = [NSMutableArray array];
         for (NSDictionary *app in pair[1]) {
             NSMutableArray *appLines = [NSMutableArray array];
             NSString *application = [app objectForKey:@"Application"];
-            NSString *scope = [application isEqualToString:@"All Applications"]
-                ? @"" : [NSString stringWithFormat:@"%@ · ", application];
-            if ([[app objectForKey:@"InheritGlobalBindings"] isEqual:@NO]) {
-                NSString *gestureLabel = [scope stringByAppendingString:@"Inherited bindings"];
-                [appLines addObject:@{
-                    @"Gesture": gestureLabel, @"Action": @"Off", @"Detail": @"", @"Comment": @"",
-                    @"Key": [gestureLabel stringByAppendingString:@"\nOff"],
-                }];
-            }
+            if ([[app objectForKey:@"InheritGlobalBindings"] isEqual:@NO])
+                [appLines addObject:MGBindingMenuRow(application, @"Inherited bindings", nil, nil, @"Off", @"")];
             NSMutableSet *seenGestures = [NSMutableSet set];
             for (NSDictionary *g in [[app objectForKey:@"Gestures"] reverseObjectEnumerator]) {
                 NSString *gestureName = [g objectForKey:@"Gesture"];
@@ -894,73 +885,21 @@ static BOOL runLaunchctl(NSArray *arguments) {
                 if ([fires length] == 0)
                     continue;
                 [seenGestures addObject:gestureName];
-                NSString *comment = [lastAppliedConfigResult commentForDevice:pair[0]
-                                                                  application:application
-                                                                      gesture:gestureName];
-                NSString *gestureLabel = [scope stringByAppendingString:
-                                     [Config shortNameForGesture:gestureName]];
-                NSString *url = [g objectForKey:@"OpenURL"] ?: @"";
+                NSDictionary *source = [lastAppliedConfigResult sourceForDevice:pair[0]
+                                                                    application:application
+                                                                        gesture:gestureName];
                 NSString *action = describeBindingBriefly(g);
-                [appLines insertObject:@{
-                    @"Gesture": gestureLabel,
-                    @"Action": action,
-                    // The full URL, where the action column names only the
-                    // app that opens it.
-                    @"Detail": [action isEqualToString:fires] ? @"" : url,
-                    @"Comment": comment ?: @"",
-                    @"Key": @[gestureLabel, MGBindingMapping(g)],
-                } atIndex:0];
+                // The full URL, where the action column names only the app that opens it.
+                NSString *detail = [action isEqualToString:fires] ? @"" : g[@"OpenURL"] ?: @"";
+                [appLines insertObject:MGBindingMenuRow(application, [Config shortNameForGesture:gestureName],
+                                                        g, source, action, detail) atIndex:0];
             }
             [lines addObjectsFromArray:appLines];
         }
         [deviceRows addObject:lines];
     }
 
-    // A binding both devices carry appears once. The rest fall under the
-    // device that has them. With nothing shared, the devices keep their plain
-    // names, since "only" would have nothing to contrast with.
-    NSArray *mouseRows = deviceRows[0];
-    NSArray *trackpadRows = deviceRows[1];
-    NSMutableDictionary *trackpadByKey = [NSMutableDictionary dictionary];
-    for (NSDictionary *row in trackpadRows)
-        [trackpadByKey setObject:row forKey:row[@"Key"]];
-    NSMutableArray *sharedRows = [NSMutableArray array];
-    NSMutableArray *mouseOnly = [NSMutableArray array];
-    NSMutableArray *trackpadOnly = [NSMutableArray array];
-    NSMutableSet *sharedKeys = [NSMutableSet set];
-    for (NSDictionary *row in mouseRows) {
-        NSDictionary *twin = [trackpadByKey objectForKey:row[@"Key"]];
-        if (twin == nil) {
-            [mouseOnly addObject:row];
-            continue;
-        }
-        [sharedKeys addObject:row[@"Key"]];
-        // The two lines may carry different notes. The row shows the mouse
-        // line's note, or the trackpad's when the mouse line has none, and
-        // the tooltip names both when they differ.
-        NSString *mouseNote = row[@"Comment"];
-        NSString *trackpadNote = twin[@"Comment"];
-        NSMutableDictionary *merged = [[row mutableCopy] autorelease];
-        if ([mouseNote length] == 0)
-            [merged setObject:trackpadNote forKey:@"Comment"];
-        else if ([trackpadNote length] > 0 && ![mouseNote isEqualToString:trackpadNote])
-            [merged setObject:[NSString stringWithFormat:@"Mouse: %@\nTrackpad: %@",
-                               mouseNote, trackpadNote]
-                       forKey:@"Tooltip"];
-        [sharedRows addObject:merged];
-    }
-    for (NSDictionary *row in trackpadRows) {
-        if (![sharedKeys containsObject:row[@"Key"]])
-            [trackpadOnly addObject:row];
-    }
-    NSArray *mouseSkipped = [skippedByDevice objectForKey:@"Mouse"] ?: @[];
-    NSArray *trackpadSkipped = [skippedByDevice objectForKey:@"Trackpad"] ?: @[];
-    NSArray *sections = [sharedRows count] > 0
-        ? @[@[@"Mouse and Trackpad", sharedRows, @[]],
-            @[@"Mouse only", mouseOnly, mouseSkipped],
-            @[@"Trackpad only", trackpadOnly, trackpadSkipped]]
-        : @[@[@"Mouse", mouseRows, mouseSkipped],
-            @[@"Trackpad", trackpadRows, trackpadSkipped]];
+    NSArray *sections = MGBindingSections(deviceRows[0], deviceRows[1], skippedByDevice);
 
     // The paragraph owns the indent and the tab stop, both measured from
     // its leading margin. Budget for the indent once across all sections.

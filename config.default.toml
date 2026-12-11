@@ -19,10 +19,13 @@ menu-bar-icon = "trickpad"   # Or name an SF Symbol: "sf:hand.tap.fill"
 
 # ----------------------------------------
 
-[MOUSE]
+[SHARED]
 
 hold-left-tap-right = "return"
 hold-right-tap-left = "escape"
+
+[MOUSE]
+
 two-finger-tap = { action = "middle-click", defer = true }
 
 # three-finger-tap = "ctrl+cmd+a"   # A chord you already use. Delete the # to try it.
@@ -32,15 +35,15 @@ two-finger-tap = { action = "middle-click", defer = true }
 
 [TRACKPAD]
 
-hold-left-tap-right = "return"
-hold-right-tap-left = "escape"
-
 # four-finger-tap = "url:things:///add?title={{clipboard|urlencode}}"   # New to-do from whatever you copied
 # three-finger-tap = "script:~/bin/my-script"   # Any executable file, run directly
 
 # ----------------------------------------
 
-# A binding can apply in one app only. Name the app in the heading:
+# Name an app in the heading to limit a binding to it.
+
+# [SHARED."Finder"]
+# hold-left-tap-right = "cmd+o"   # Open the selected file on either device
 
 # [TRACKPAD."Finder"]
 # top-right-corner-click = "cmd+i"   # Show info for the selected file
