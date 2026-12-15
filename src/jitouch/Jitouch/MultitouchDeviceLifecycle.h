@@ -18,6 +18,7 @@ typedef void (*MGMultitouchDeviceRemovedCallback)(BOOL wasMagicMouse);
 - (instancetype)initWithTrackpadCallback:(MGMultitouchContactCallback)trackpadCallback
                             mouseCallback:(MGMultitouchContactCallback)mouseCallback
                     deviceRemovedCallback:(MGMultitouchDeviceRemovedCallback)deviceRemovedCallback;
+- (NSSize)trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)device;
 - (void)start;
 - (void)rebuild;
 

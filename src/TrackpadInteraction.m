@@ -12,17 +12,87 @@ static const float kTrackpadTapGroupThumbMaximumDistanceSquared = 0.4225;
 static const float kTrackpadTapGroupThumbMaximumY = 0.35;
 static const double kTrackpadPhysicalClickReleaseGrace = 0.5;
 
-static BOOL contactsContainPalmPatchCluster(const MGTrackpadContact *contacts,
-                                            int contactCount) {
+const NSSize MGTrackpadHoldTapReferenceMillimeters = {156.0, 110.4};
+const NSSize MGTrackpadThreeFingerSwipeReferenceMillimeters = {156.0, 110.4};
+const MGTrackpadDistanceScale MGTrackpadNormalizedScale = {1, 1};
+
+static MGTrackpadDistanceScale distanceScale(NSSize millimeters, NSSize reference) {
+    // Accept 60–200 mm wide by 40–150 mm high. If either axis is suspect,
+    // preserve normalized distances on both axes.
+    if (!(millimeters.width >= 60 && millimeters.width <= 200 &&
+          millimeters.height >= 40 && millimeters.height <= 150))
+        return MGTrackpadNormalizedScale;
+    return (MGTrackpadDistanceScale){millimeters.width / reference.width,
+                                     millimeters.height / reference.height};
+}
+
+MGTrackpadDistanceScale MGTrackpadHoldTapScale(NSSize millimeters) {
+    return distanceScale(millimeters, MGTrackpadHoldTapReferenceMillimeters);
+}
+
+MGTrackpadDistanceScale MGTrackpadThreeFingerSwipeScale(NSSize millimeters) {
+    return distanceScale(millimeters, MGTrackpadThreeFingerSwipeReferenceMillimeters);
+}
+
+MGTrackpadSwipeDecision MGTrackpadThreeFingerSwipe(const MGTrackpadSwipeTravel fingers[3],
+                                                   int type, MGTrackpadDistanceScale scale) {
+    float sumx = 0, sumy = 0;
+    int moveDown = 0, moveUp = 0, moveLeft = 0, moveRight = 0;
+    for (int i = 0; i < 3; i++) {
+        float dx = (fingers[i].x - fingers[i].startX) * scale.x;
+        float dy = (fingers[i].y - fingers[i].startY) * scale.y;
+        sumx += dx;
+        sumy += dy;
+        if (dy < -0.08) moveDown++;
+        else if (dy > 0.08) moveUp++;
+        if (dx < -0.06) moveLeft++;
+        else if (dx > 0.06) moveRight++;
+    }
+
+    // The first eligible direction owns this frame even before its sum
+    // clears the threshold. A repeat skips that direction entirely.
+    if (moveDown == 3 && type != MGTrackpadSwipeDown)
+        return sumy < -0.35 ? MGTrackpadSwipeDown : MGTrackpadSwipeWait;
+    if (moveUp == 3 && type != MGTrackpadSwipeUp)
+        return sumy > 0.35 ? MGTrackpadSwipeUp : MGTrackpadSwipeWait;
+    if (moveLeft == 3 && type != MGTrackpadSwipeLeft)
+        return sumx < -0.30 ? MGTrackpadSwipeLeft : MGTrackpadSwipeWait;
+    if (moveRight == 3 && type != MGTrackpadSwipeRight)
+        return sumx > 0.30 ? MGTrackpadSwipeRight : MGTrackpadSwipeWait;
+    return MGTrackpadSwipeCheckPinch;
+}
+
+// Pair and palm distances historically use float arithmetic, drift uses double.
+static float contactDistanceSquared(float dx, float dy, MGTrackpadDistanceScale scale) {
+    dx *= scale.x;
+    dy *= scale.y;
+    return dx * dx + dy * dy;
+}
+
+BOOL MGTrackpadHoldTapDriftExceeded(double x, double y, double startX, double startY,
+                                    MGTrackpadDistanceScale scale) {
+    double dx = (x - startX) * scale.x;
+    double dy = (y - startY) * scale.y;
+    return dx * dx + dy * dy > 0.001;
+}
+
+static void observePalmPatchClusters(MGTrackpadInteraction *interaction,
+                                     const MGTrackpadContact *contacts, int contactCount,
+                                     MGTrackpadDistanceScale holdTapScale) {
+    // A patch in any raw frame vetoes the whole sequence. Keep the original
+    // normalized veto for every gesture except the one-finger hold-tap.
     for (int i = 0; i < contactCount; i++) {
         for (int j = i + 1; j < contactCount; j++) {
             float dx = contacts[i].x - contacts[j].x;
             float dy = contacts[i].y - contacts[j].y;
-            if (dx * dx + dy * dy <= kTrackpadPalmPatchMaximumDistanceSquared)
-                return YES;
+            if (contactDistanceSquared(dx, dy, MGTrackpadNormalizedScale) <= kTrackpadPalmPatchMaximumDistanceSquared)
+                interaction->palmPatch = YES;
+            if (contactDistanceSquared(dx, dy, holdTapScale) <= kTrackpadPalmPatchMaximumDistanceSquared)
+                interaction->holdTapPalmPatch = YES;
+            if (interaction->palmPatch && interaction->holdTapPalmPatch)
+                return;
         }
     }
-    return NO;
 }
 
 // Counts contacts at fingertip scale, so a resting palm inflates no
@@ -49,10 +119,9 @@ BOOL MGTrackpadInteractionContactsAreEligible(const float *majorAxes,
 BOOL MGTrackpadInteractionContactsFormHoldTapPair(float firstX,
                                                   float firstY,
                                                   float secondX,
-                                                  float secondY) {
-    float dx = firstX - secondX;
-    float dy = firstY - secondY;
-    float distanceSquared = dx * dx + dy * dy;
+                                                  float secondY,
+                                                  MGTrackpadDistanceScale scale) {
+    float distanceSquared = contactDistanceSquared(firstX - secondX, firstY - secondY, scale);
     return distanceSquared > kTrackpadHoldTapMinimumDistanceSquared &&
            distanceSquared <= kTrackpadHoldTapMaximumDistanceSquared;
 }
@@ -102,6 +171,8 @@ BOOL MGTrackpadInteractionFiveFingerContactsAreEligible(const float *majorAxes,
 // deliberately outlives the contacts.
 static void resetInteractionFields(MGTrackpadInteraction *interaction) {
     interaction->broadContact = NO;
+    interaction->palmPatch = NO;
+    interaction->holdTapPalmPatch = NO;
     interaction->physicalClick = NO;
     interaction->physicalDrag = NO;
     interaction->rawContactsObserved = NO;
@@ -126,7 +197,8 @@ void MGTrackpadInteractionInitialize(MGTrackpadInteraction *interaction) {
 void MGTrackpadInteractionObserveRawContacts(MGTrackpadInteraction *interaction,
                                              const MGTrackpadContact *contacts,
                                              int contactCount,
-                                             double timestamp) {
+                                             double timestamp,
+                                             MGTrackpadDistanceScale holdTapScale) {
     if (interaction->previousActiveContactCount == 0 && contactCount > 0)
         MGTrackpadInteractionInitialize(interaction);
 
@@ -137,8 +209,7 @@ void MGTrackpadInteractionObserveRawContacts(MGTrackpadInteraction *interaction,
         identifiers[i] = contacts[i].identifier;
     MGContactOnsetTrackerObserve(&interaction->rawContactOnsets, identifiers,
                                  limitedCount, timestamp);
-    if (contactsContainPalmPatchCluster(contacts, contactCount))
-        interaction->broadContact = YES;
+    observePalmPatchClusters(interaction, contacts, contactCount, holdTapScale);
     for (int i = 0; i < contactCount; i++) {
         if (contacts[i].majorAxis > kTrackpadBroadContactMajorAxis)
             interaction->broadContact = YES;
@@ -175,7 +246,8 @@ void MGTrackpadInteractionObserveContacts(MGTrackpadInteraction *interaction,
 BOOL MGTrackpadInteractionBeginPhysicalClick(MGTrackpadInteraction *interaction,
                                              double pressure,
                                              NSUInteger owner) {
-    if (interaction->currentContactCount <= 0 || pressure <= 0 || interaction->broadContact ||
+    if (interaction->currentContactCount <= 0 || pressure <= 0 ||
+        interaction->broadContact || interaction->palmPatch ||
         !MGGestureSequenceTryClaim(&interaction->sequence, owner))
         return NO;
 
@@ -247,14 +319,15 @@ BOOL MGTrackpadInteractionClaimGesture(MGTrackpadInteraction *interaction,
 
 BOOL MGTrackpadInteractionClaimPalmSafeGesture(MGTrackpadInteraction *interaction,
                                                NSUInteger owner) {
-    if (interaction->broadContact || interaction->physicalClick)
-        return NO;
-    return MGTrackpadInteractionClaimGesture(interaction, owner);
+    return MGTrackpadInteractionClaimTap(interaction, owner, NO);
 }
 
 BOOL MGTrackpadInteractionClaimTap(MGTrackpadInteraction *interaction,
-                                   NSUInteger owner) {
-    return MGTrackpadInteractionClaimPalmSafeGesture(interaction, owner);
+                                   NSUInteger owner, BOOL oneFingerHoldTap) {
+    BOOL patch = oneFingerHoldTap ? interaction->holdTapPalmPatch : interaction->palmPatch;
+    if (interaction->broadContact || patch || interaction->physicalClick)
+        return NO;
+    return MGTrackpadInteractionClaimGesture(interaction, owner);
 }
 
 void MGTrackpadInteractionObserveBoundScrollFamily(MGTrackpadInteraction *interaction,

@@ -1522,7 +1522,8 @@ static BOOL dispatchExclusiveTapCommand(NSString *gesture, int device, NSUIntege
     }
     NSUInteger previous = device == MAGICMOUSE ? magicMouseSequence.owner : trackpadInteraction.sequence.owner;
     BOOL claimed = device == TRACKPAD
-        ? MGTrackpadInteractionClaimTap(&trackpadInteraction, owner)
+        ? MGTrackpadInteractionClaimTap(&trackpadInteraction, owner,
+            owner == kGestureOwnerHoldTap && [gesture hasPrefix:@"One-Fix "])
         : MGGestureSequenceTryClaim(&magicMouseSequence, owner);
     if (device == MAGICMOUSE) {
         MGTraceRecordCandidate(gesture, claimed ? @"recognized" : @"canceled",
@@ -3159,7 +3160,7 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
         for (int i = 0; i < anchorCount && tapIndex >= 0; i++) {
             tapFormsPair |= MGTrackpadInteractionContactsFormHoldTapPair(
                 data[tapIndex].px, data[tapIndex].py,
-                recognizer->anchorX[i], recognizer->anchorY[i]);
+                recognizer->anchorX[i], recognizer->anchorY[i], MGTrackpadNormalizedScale);
         }
         int tapPosition = tapIndex < 0 ? kTrackpadFixedHoldTapNoPosition :
             trackpadFixedHoldTapPosition(data, tapIndex, recognizer);
@@ -3203,7 +3204,8 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
     }
 }
 
-static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp) {
+static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp,
+                                        MGTrackpadDistanceScale scale) {
     static double sttime = -1;
     static float fing[2][2];
     static int step = 0;
@@ -3227,7 +3229,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             if (timestamp - restTime >= 0.06 &&
                 (!enCharRegTP || fabs(data[0].px - data[1].px) <= charRegIndexRingDistance) &&
                 MGTrackpadInteractionContactsFormHoldTapPair(
-                    data[0].px, data[0].py, data[1].px, data[1].py)) {
+                    data[0].px, data[0].py, data[1].px, data[1].py, scale)) {
                 if (sttime < 0)
                     sttime = timestamp;
                 if ((data[0].identifier == fixId || data[0].size > stvt / 10) &&
@@ -3264,7 +3266,8 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             }
             step = 0;
         } else if (nFingers == 2) {
-            if (lenSqr(data[0].px, data[0].py, fing[0][0], fing[0][1]) > 0.001 || lenSqr(data[1].px, data[1].py, fing[1][0], fing[1][1]) > 0.001)
+            if (MGTrackpadHoldTapDriftExceeded(data[0].px, data[0].py, fing[0][0], fing[0][1], scale) ||
+                MGTrackpadHoldTapDriftExceeded(data[1].px, data[1].py, fing[1][0], fing[1][1], scale))
                 step = 0;
         } else {
             step = 0;
@@ -3273,7 +3276,8 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
 }
 
 
-static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
+static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers,
+                                              MGTrackpadDistanceScale scale) {
     static float startx[3], starty[3];
     static int lastNFingers;
     int step = 0;
@@ -3301,59 +3305,12 @@ static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
         }
         type = 0;
     } else if (step == 2) { //continue three fingers
-        float sumx = 0.0f;
-        float sumy = 0.0f;
-        int moveDown = 0;
-        int moveUp = 0;
-        int moveLeft = 0;
-        int moveRight = 0;
-        for (int i = 0; i < nFingers; i++) {
-            sumx += data[i].px - startx[i];
-            sumy += data[i].py - starty[i];
-            if (data[i].py - starty[i] < -0.08) moveDown++;
-            else if (data[i].py - starty[i] > 0.08) moveUp++;
-            if (data[i].px - startx[i] < -0.06) moveLeft++;
-            else if (data[i].px - startx[i] > 0.06) moveRight++;
-        }
+        MGTrackpadSwipeTravel fingers[3];
+        for (int i = 0; i < nFingers; i++)
+            fingers[i] = (MGTrackpadSwipeTravel){startx[i], starty[i], data[i].px, data[i].py};
 
-
-        if (moveDown == 3 && type != 1) {
-            if (sumy < -0.35) {
-                type = 1;
-                dispatchExclusiveCommand(@"Three-Swipe-Down", TRACKPAD, kGestureOwnerThreeFingerSwipe);
-                for (int i = 0; i < nFingers; i++) {
-                    startx[i] = data[i].px;
-                    starty[i] = data[i].py;
-                }
-            }
-        } else if (moveUp == 3 && type != 2) {
-            if (sumy > 0.35) {
-                type = 2;
-                dispatchExclusiveCommand(@"Three-Swipe-Up", TRACKPAD, kGestureOwnerThreeFingerSwipe);
-                for (int i = 0; i < nFingers; i++) {
-                    startx[i] = data[i].px;
-                    starty[i] = data[i].py;
-                }
-            }
-        } else if (moveLeft == 3 && type != 3) {
-            if (sumx < -0.30) {
-                type = 3;
-                dispatchExclusiveCommand(@"Three-Swipe-Left", TRACKPAD, kGestureOwnerThreeFingerSwipe);
-                for (int i = 0; i < nFingers; i++) {
-                    startx[i] = data[i].px;
-                    starty[i] = data[i].py;
-                }
-            }
-        } else if (moveRight == 3 && type != 4) {
-            if (sumx > 0.30) {
-                type = 4;
-                dispatchExclusiveCommand(@"Three-Swipe-Right", TRACKPAD, kGestureOwnerThreeFingerSwipe);
-                for (int i = 0; i < nFingers; i++) {
-                    startx[i] = data[i].px;
-                    starty[i] = data[i].py;
-                }
-            }
-        } else {
+        MGTrackpadSwipeDecision decision = MGTrackpadThreeFingerSwipe(fingers, type, scale);
+        if (decision == MGTrackpadSwipeCheckPinch) {
             //3 finger pinch
             float deltalx = startx[l]-data[l].px;
             float deltaly = starty[l]-data[l].py;
@@ -3402,6 +3359,20 @@ static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers) {
                         }
                     }
                 }
+            }
+        } else if (decision != MGTrackpadSwipeWait) {
+            type = decision;
+            if (decision == MGTrackpadSwipeDown)
+                dispatchExclusiveCommand(@"Three-Swipe-Down", TRACKPAD, kGestureOwnerThreeFingerSwipe);
+            else if (decision == MGTrackpadSwipeUp)
+                dispatchExclusiveCommand(@"Three-Swipe-Up", TRACKPAD, kGestureOwnerThreeFingerSwipe);
+            else if (decision == MGTrackpadSwipeLeft)
+                dispatchExclusiveCommand(@"Three-Swipe-Left", TRACKPAD, kGestureOwnerThreeFingerSwipe);
+            else if (decision == MGTrackpadSwipeRight)
+                dispatchExclusiveCommand(@"Three-Swipe-Right", TRACKPAD, kGestureOwnerThreeFingerSwipe);
+            for (int i = 0; i < nFingers; i++) {
+                startx[i] = data[i].px;
+                starty[i] = data[i].py;
             }
         }
 
@@ -3698,9 +3669,11 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
                 data[i].majorAxis,
             };
         }
+        NSSize surface = [me->multitouchDevices trackpadSizeInMillimetersForDevice:device];
+        MGTrackpadDistanceScale holdTapScale = MGTrackpadHoldTapScale(surface);
         MGTrackpadInteractionObserveRawContacts(&trackpadInteraction,
                                                 rawInteractionContacts,
-                                                rawContactCount, timestamp);
+                                                rawContactCount, timestamp, holdTapScale);
         gestureTrackpadFiveFingerTap(
             data, nFingers,
             MGTrackpadInteractionFiveFingerContactsAreEligible(
@@ -3803,7 +3776,7 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
             if (!isTrackpadRecognizing) {
                 gestureTrackpadAutoScroll(data, nFingers, timestamp);
 
-                gestureTrackpadOneFixOneTap(data, nFingers, timestamp);
+                gestureTrackpadOneFixOneTap(data, nFingers, timestamp, holdTapScale);
                 // Hold-tap geometry reads the thumb-filtered count and contacts.
                 // dispatchExclusiveTapCommand reads the interaction's raw-contact
                 // palm and physical-click latches. Raw count closes ownership at
@@ -3823,7 +3796,7 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
                 gestureTrackpadFourFingerTap(data, nFingers, timestamp);
                 trackpadTab4Triggered = FALSE;
 
-                gestureTrackpadSwipeThreeFingers(data, nFingers);
+                gestureTrackpadSwipeThreeFingers(data, nFingers, MGTrackpadThreeFingerSwipeScale(surface));
                 gestureTrackpadSwipeFourFingers(data, nFingers);
             }
             gestureTrackpadTwoFixOneDoubleTap(data, nFingers, timestamp);

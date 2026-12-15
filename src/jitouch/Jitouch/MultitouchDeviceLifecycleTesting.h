@@ -7,6 +7,7 @@ typedef struct {
     CFMutableArrayRef (*createDeviceList)(void *context);
     int (*familyID)(void *context, MGMultitouchDeviceRef device);
     uint64_t (*deviceID)(void *context, MGMultitouchDeviceRef device);
+    OSStatus (*surfaceDimensions)(void *context, MGMultitouchDeviceRef device, int *width, int *height);
     bool (*isRunning)(void *context, MGMultitouchDeviceRef device);
     void (*registerCallback)(void *context, MGMultitouchDeviceRef device,
                              MGMultitouchContactCallback callback);
