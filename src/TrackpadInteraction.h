@@ -17,10 +17,30 @@ typedef struct {
 } MGTrackpadDistanceScale;
 
 extern const NSSize MGTrackpadHoldTapReferenceMillimeters;
+extern const NSSize MGTrackpadThreeFingerSwipeReferenceMillimeters;
 extern const MGTrackpadDistanceScale MGTrackpadNormalizedScale;
 MGTrackpadDistanceScale MGTrackpadHoldTapScale(NSSize millimeters);
 BOOL MGTrackpadHoldTapDriftExceeded(double x, double y, double startX, double startY,
                                     MGTrackpadDistanceScale scale);
+
+typedef struct {
+    float startX, startY;
+    float x, y;
+} MGTrackpadSwipeTravel;
+
+// Direction values match the recognizer's repeat guards. Types 5 and 6 are pinches.
+typedef enum {
+    MGTrackpadSwipeCheckPinch = -1,
+    MGTrackpadSwipeWait = 0,
+    MGTrackpadSwipeDown = 1,
+    MGTrackpadSwipeUp = 2,
+    MGTrackpadSwipeLeft = 3,
+    MGTrackpadSwipeRight = 4,
+} MGTrackpadSwipeDecision;
+
+MGTrackpadDistanceScale MGTrackpadThreeFingerSwipeScale(NSSize millimeters);
+MGTrackpadSwipeDecision MGTrackpadThreeFingerSwipe(const MGTrackpadSwipeTravel fingers[3],
+                                                   int type, MGTrackpadDistanceScale scale);
 
 typedef struct {
     BOOL broadContact;

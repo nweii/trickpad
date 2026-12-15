@@ -1,4 +1,4 @@
-// Checks trackpad tap classification and arbitration against intentional and palm-contact sequences.
+// Checks trackpad gesture geometry, contact classification, and arbitration.
 
 #import <Foundation/Foundation.h>
 #import <math.h>
@@ -97,9 +97,90 @@ static void checkHoldTapDistances(void) {
     checkPhysicalDistances(NSMakeSize(180, 125));
 }
 
+static MGTrackpadSwipeTravel swipeTravel(BOOL vertical, BOOL negative, float distance) {
+    float start = negative ? distance : 0;
+    float end = negative ? 0 : distance;
+    return vertical ? (MGTrackpadSwipeTravel){0, start, 0, end}
+                    : (MGTrackpadSwipeTravel){start, 0, end, 0};
+}
+
+static void checkSwipeBoundaries(NSSize size, BOOL physical) {
+    MGTrackpadDistanceScale scale = MGTrackpadThreeFingerSwipeScale(size);
+    NSSize reference = MGTrackpadThreeFingerSwipeReferenceMillimeters;
+    NSString *names[] = {@"down", @"up", @"left", @"right"};
+    for (int direction = MGTrackpadSwipeDown; direction <= MGTrackpadSwipeRight; direction++) {
+        BOOL vertical = direction == MGTrackpadSwipeDown || direction == MGTrackpadSwipeUp;
+        BOOL negative = direction == MGTrackpadSwipeDown || direction == MGTrackpadSwipeLeft;
+        double fingerLimit = vertical ? 0.08 : 0.06;
+        double sumLimit = vertical ? 0.35 : 0.30;
+        // Express the same millimeter travel on each surface. At unit scale,
+        // test the nearest float and its two neighbors against the old doubles.
+        double ratio = 1;
+        if (physical)
+            ratio = vertical ? reference.height / size.height : reference.width / size.width;
+        for (int side = -1; side <= 1; side++) {
+            if (physical && side == 0)
+                continue;
+            NSString *name = [NSString stringWithFormat:@"%.1f x %.1f swipe %@ side %+d",
+                              size.width, size.height, names[direction - 1], side];
+            float finger = fingerLimit, sum = sumLimit;
+            if (physical) {
+                finger *= 1 + side * 0.0001;
+                sum *= 1 + side * 0.0001;
+            } else if (side) {
+                finger = nextafterf(finger, side);
+                sum = nextafterf(sum, side);
+            }
+
+            // Two long movements leave only the third finger in question.
+            MGTrackpadSwipeTravel longMove = swipeTravel(vertical, negative, 0.20 * ratio);
+            MGTrackpadSwipeTravel fingers[] = {
+                longMove, longMove, swipeTravel(vertical, negative, finger * ratio),
+            };
+            require(MGTrackpadThreeFingerSwipe(fingers, 0, scale) ==
+                    (finger > fingerLimit ? direction : MGTrackpadSwipeCheckPinch),
+                    [name stringByAppendingString:@" per-finger travel"]);
+
+            // Exactly representable first two deltas leave the sum at the
+            // requested float while all three fingers clear their own limit.
+            float other = vertical ? 0.125f : 0.09375f;
+            fingers[0] = fingers[1] = swipeTravel(vertical, negative, other * ratio);
+            fingers[2] = swipeTravel(vertical, negative, (sum - 2 * other) * ratio);
+            require(MGTrackpadThreeFingerSwipe(fingers, 0, scale) ==
+                    (sum > sumLimit ? direction : MGTrackpadSwipeWait),
+                    [name stringByAppendingString:@" summed travel"]);
+            require(MGTrackpadThreeFingerSwipe(fingers, direction, scale) == MGTrackpadSwipeCheckPinch,
+                    [name stringByAppendingString:@" repeat guard"]);
+        }
+    }
+}
+
+static void checkThreeFingerSwipes(void) {
+    checkSwipeBoundaries(MGTrackpadThreeFingerSwipeReferenceMillimeters, NO);
+    checkSwipeBoundaries(NSZeroSize, NO);
+    checkSwipeBoundaries(NSMakeSize(119.6, 0), NO);
+    checkSwipeBoundaries(NSMakeSize(-1, 72), NO);
+    checkSwipeBoundaries(NSMakeSize(301.64, 198.1), NO);
+    checkSwipeBoundaries(NSMakeSize(119.6, 72), YES);
+    checkSwipeBoundaries(NSMakeSize(156, 110.4), YES);
+    checkSwipeBoundaries(NSMakeSize(180, 125), YES);
+
+    MGTrackpadSwipeTravel diagonal = {0.2, 0.5, 0.4, 0.3};
+    MGTrackpadSwipeTravel fingers[] = {diagonal, diagonal, diagonal};
+    require(MGTrackpadThreeFingerSwipe(fingers, 0, MGTrackpadNormalizedScale) == MGTrackpadSwipeDown,
+            @"down takes priority over right");
+    require(MGTrackpadThreeFingerSwipe(fingers, MGTrackpadSwipeDown, MGTrackpadNormalizedScale) ==
+            MGTrackpadSwipeRight, @"a repeated down swipe allows right");
+    for (int i = 0; i < 3; i++)
+        fingers[i].y = 0.6;
+    require(MGTrackpadThreeFingerSwipe(fingers, 0, MGTrackpadNormalizedScale) == MGTrackpadSwipeWait,
+            @"up below its sum blocks both right and pinch");
+}
+
 int main(void) {
     @autoreleasepool {
         checkHoldTapDistances();
+        checkThreeFingerSwipes();
         MGTrackpadInteraction interaction;
         MGTrackpadInteractionInitialize(&interaction);
 

@@ -13,16 +13,53 @@ static const float kTrackpadTapGroupThumbMaximumY = 0.35;
 static const double kTrackpadPhysicalClickReleaseGrace = 0.5;
 
 const NSSize MGTrackpadHoldTapReferenceMillimeters = {156.0, 110.4};
+const NSSize MGTrackpadThreeFingerSwipeReferenceMillimeters = {156.0, 110.4};
 const MGTrackpadDistanceScale MGTrackpadNormalizedScale = {1, 1};
 
-MGTrackpadDistanceScale MGTrackpadHoldTapScale(NSSize millimeters) {
+static MGTrackpadDistanceScale distanceScale(NSSize millimeters, NSSize reference) {
     // Accept 60–200 mm wide by 40–150 mm high. If either axis is suspect,
     // preserve normalized distances on both axes.
     if (!(millimeters.width >= 60 && millimeters.width <= 200 &&
           millimeters.height >= 40 && millimeters.height <= 150))
         return MGTrackpadNormalizedScale;
-    return (MGTrackpadDistanceScale){millimeters.width / MGTrackpadHoldTapReferenceMillimeters.width,
-                                     millimeters.height / MGTrackpadHoldTapReferenceMillimeters.height};
+    return (MGTrackpadDistanceScale){millimeters.width / reference.width,
+                                     millimeters.height / reference.height};
+}
+
+MGTrackpadDistanceScale MGTrackpadHoldTapScale(NSSize millimeters) {
+    return distanceScale(millimeters, MGTrackpadHoldTapReferenceMillimeters);
+}
+
+MGTrackpadDistanceScale MGTrackpadThreeFingerSwipeScale(NSSize millimeters) {
+    return distanceScale(millimeters, MGTrackpadThreeFingerSwipeReferenceMillimeters);
+}
+
+MGTrackpadSwipeDecision MGTrackpadThreeFingerSwipe(const MGTrackpadSwipeTravel fingers[3],
+                                                   int type, MGTrackpadDistanceScale scale) {
+    float sumx = 0, sumy = 0;
+    int moveDown = 0, moveUp = 0, moveLeft = 0, moveRight = 0;
+    for (int i = 0; i < 3; i++) {
+        float dx = (fingers[i].x - fingers[i].startX) * scale.x;
+        float dy = (fingers[i].y - fingers[i].startY) * scale.y;
+        sumx += dx;
+        sumy += dy;
+        if (dy < -0.08) moveDown++;
+        else if (dy > 0.08) moveUp++;
+        if (dx < -0.06) moveLeft++;
+        else if (dx > 0.06) moveRight++;
+    }
+
+    // The first eligible direction owns this frame even before its sum
+    // clears the threshold. A repeat skips that direction entirely.
+    if (moveDown == 3 && type != MGTrackpadSwipeDown)
+        return sumy < -0.35 ? MGTrackpadSwipeDown : MGTrackpadSwipeWait;
+    if (moveUp == 3 && type != MGTrackpadSwipeUp)
+        return sumy > 0.35 ? MGTrackpadSwipeUp : MGTrackpadSwipeWait;
+    if (moveLeft == 3 && type != MGTrackpadSwipeLeft)
+        return sumx < -0.30 ? MGTrackpadSwipeLeft : MGTrackpadSwipeWait;
+    if (moveRight == 3 && type != MGTrackpadSwipeRight)
+        return sumx > 0.30 ? MGTrackpadSwipeRight : MGTrackpadSwipeWait;
+    return MGTrackpadSwipeCheckPinch;
 }
 
 // Pair and palm distances historically use float arithmetic, drift uses double.
