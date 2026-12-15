@@ -1522,7 +1522,8 @@ static BOOL dispatchExclusiveTapCommand(NSString *gesture, int device, NSUIntege
     }
     NSUInteger previous = device == MAGICMOUSE ? magicMouseSequence.owner : trackpadInteraction.sequence.owner;
     BOOL claimed = device == TRACKPAD
-        ? MGTrackpadInteractionClaimTap(&trackpadInteraction, owner)
+        ? MGTrackpadInteractionClaimTap(&trackpadInteraction, owner,
+            owner == kGestureOwnerHoldTap && [gesture hasPrefix:@"One-Fix "])
         : MGGestureSequenceTryClaim(&magicMouseSequence, owner);
     if (device == MAGICMOUSE) {
         MGTraceRecordCandidate(gesture, claimed ? @"recognized" : @"canceled",
@@ -3159,7 +3160,7 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
         for (int i = 0; i < anchorCount && tapIndex >= 0; i++) {
             tapFormsPair |= MGTrackpadInteractionContactsFormHoldTapPair(
                 data[tapIndex].px, data[tapIndex].py,
-                recognizer->anchorX[i], recognizer->anchorY[i]);
+                recognizer->anchorX[i], recognizer->anchorY[i], MGTrackpadNormalizedScale);
         }
         int tapPosition = tapIndex < 0 ? kTrackpadFixedHoldTapNoPosition :
             trackpadFixedHoldTapPosition(data, tapIndex, recognizer);
@@ -3203,7 +3204,8 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
     }
 }
 
-static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp) {
+static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp,
+                                        MGTrackpadDistanceScale scale) {
     static double sttime = -1;
     static float fing[2][2];
     static int step = 0;
@@ -3227,7 +3229,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             if (timestamp - restTime >= 0.06 &&
                 (!enCharRegTP || fabs(data[0].px - data[1].px) <= charRegIndexRingDistance) &&
                 MGTrackpadInteractionContactsFormHoldTapPair(
-                    data[0].px, data[0].py, data[1].px, data[1].py)) {
+                    data[0].px, data[0].py, data[1].px, data[1].py, scale)) {
                 if (sttime < 0)
                     sttime = timestamp;
                 if ((data[0].identifier == fixId || data[0].size > stvt / 10) &&
@@ -3264,7 +3266,8 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             }
             step = 0;
         } else if (nFingers == 2) {
-            if (lenSqr(data[0].px, data[0].py, fing[0][0], fing[0][1]) > 0.001 || lenSqr(data[1].px, data[1].py, fing[1][0], fing[1][1]) > 0.001)
+            if (MGTrackpadHoldTapDriftExceeded(data[0].px, data[0].py, fing[0][0], fing[0][1], scale) ||
+                MGTrackpadHoldTapDriftExceeded(data[1].px, data[1].py, fing[1][0], fing[1][1], scale))
                 step = 0;
         } else {
             step = 0;
@@ -3698,9 +3701,11 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
                 data[i].majorAxis,
             };
         }
+        MGTrackpadDistanceScale holdTapScale = MGTrackpadHoldTapScale(
+            [me->multitouchDevices trackpadSizeInMillimetersForDevice:device]);
         MGTrackpadInteractionObserveRawContacts(&trackpadInteraction,
                                                 rawInteractionContacts,
-                                                rawContactCount, timestamp);
+                                                rawContactCount, timestamp, holdTapScale);
         gestureTrackpadFiveFingerTap(
             data, nFingers,
             MGTrackpadInteractionFiveFingerContactsAreEligible(
@@ -3803,7 +3808,7 @@ static int trackpadCallback(MGMultitouchDeviceRef device, Finger *data, int nFin
             if (!isTrackpadRecognizing) {
                 gestureTrackpadAutoScroll(data, nFingers, timestamp);
 
-                gestureTrackpadOneFixOneTap(data, nFingers, timestamp);
+                gestureTrackpadOneFixOneTap(data, nFingers, timestamp, holdTapScale);
                 // Hold-tap geometry reads the thumb-filtered count and contacts.
                 // dispatchExclusiveTapCommand reads the interaction's raw-contact
                 // palm and physical-click latches. Raw count closes ownership at

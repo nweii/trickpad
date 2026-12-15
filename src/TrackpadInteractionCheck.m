@@ -1,6 +1,7 @@
 // Checks trackpad tap classification and arbitration against intentional and palm-contact sequences.
 
 #import <Foundation/Foundation.h>
+#import <math.h>
 
 #import "TrackpadInteraction.h"
 
@@ -11,8 +12,94 @@ static void require(BOOL condition, NSString *message) {
     }
 }
 
+static BOOL palmAllowsTap(float x, float y, MGTrackpadDistanceScale scale, BOOL oneFingerHoldTap) {
+    MGTrackpadInteraction interaction;
+    MGTrackpadInteractionInitialize(&interaction);
+    MGTrackpadContact pair[] = {{1, 0, 0, 8}, {2, x, y, 8}};
+    MGTrackpadInteractionObserveRawContacts(&interaction, pair, 2, 1, scale);
+    MGTrackpadInteractionFinishFrame(&interaction, 2);
+    // The tap claims on lift, after the second patch has disappeared.
+    MGTrackpadInteractionObserveRawContacts(&interaction, pair, 1, 1.01, scale);
+    return MGTrackpadInteractionClaimTap(&interaction, 1, oneFingerHoldTap);
+}
+
+static const NSPoint directions[] = {{1, 0}, {0, 1}, {0.6, 0.8}};
+static NSString *const directionNames[] = {@"horizontal", @"vertical", @"diagonal"};
+
+static void checkNormalizedBoundaries(NSSize size) {
+    MGTrackpadDistanceScale scale = MGTrackpadHoldTapScale(size);
+    require(scale.x == 1 && scale.y == 1,
+            [NSString stringWithFormat:@"expected unit scale for %.2f x %.2f", size.width, size.height]);
+    for (size_t i = 0; i < sizeof(directions) / sizeof(directions[0]); i++) {
+        NSPoint direction = directions[i];
+        for (int side = -1; side <= 1; side++) {
+            NSString *name = [NSString stringWithFormat:@"normalized %@ side %+d", directionNames[i], side];
+            float limits[] = {0.06f, 0.25f};
+            for (int j = 0; j < 2; j++) {
+                float r = side ? nextafterf(limits[j], side) : limits[j];
+                float x = r * direction.x, y = r * direction.y;
+                float squared = x * x + y * y;
+                require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, x, y, scale) ==
+                        (squared > 0.0036f && squared <= 0.0625f),
+                        [NSString stringWithFormat:@"%@ pair at %.2f", name, limits[j]]);
+                require(palmAllowsTap(x, y, scale, YES) == (squared > 0.0036f),
+                        [name stringByAppendingString:@" palm boundary"]);
+            }
+            double limit = sqrt(0.001);
+            double r = side ? nextafter(limit, side) : limit;
+            double x = r * direction.x, y = r * direction.y;
+            require(MGTrackpadHoldTapDriftExceeded(x, y, 0, 0, scale) == (x * x + y * y > 0.001),
+                    [name stringByAppendingString:@" drift boundary"]);
+        }
+    }
+}
+
+static void checkPhysicalDistances(NSSize size) {
+    NSSize reference = MGTrackpadHoldTapReferenceMillimeters;
+    MGTrackpadDistanceScale scale = MGTrackpadHoldTapScale(size);
+    NSString *surface = [NSString stringWithFormat:@"%.1f x %.1f", size.width, size.height];
+    require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 34 / size.width, 0, scale) ==
+            (34 <= 0.25 * reference.width),
+            [surface stringByAppendingString:@" 34 mm horizontal pair"]);
+
+    for (size_t i = 0; i < sizeof(directions) / sizeof(directions[0]); i++) {
+        // Convert each reference boundary to millimeters, then express that
+        // same physical displacement in this surface's normalized coordinates.
+        double mmX = directions[i].x * reference.width;
+        double mmY = directions[i].y * reference.height;
+        for (int side = -1; side <= 1; side += 2) {
+            double x = mmX * (1 + side * 0.0001) / size.width;
+            double y = mmY * (1 + side * 0.0001) / size.height;
+            NSString *name = [NSString stringWithFormat:@"%@ %@ side %+d", surface, directionNames[i], side];
+            require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 0.06 * x, 0.06 * y, scale) == (side > 0),
+                    [name stringByAppendingString:@" minimum spacing"]);
+            require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 0.25 * x, 0.25 * y, scale) == (side < 0),
+                    [name stringByAppendingString:@" maximum spacing"]);
+            require(MGTrackpadHoldTapDriftExceeded(sqrt(0.001) * x, sqrt(0.001) * y, 0, 0, scale) == (side > 0),
+                    [name stringByAppendingString:@" drift"]);
+            require(palmAllowsTap(0.06 * x, 0.06 * y, scale, YES) == (side > 0),
+                    [name stringByAppendingString:@" hold-tap palm patch"]);
+            require(palmAllowsTap(0.06 * x, 0.06 * y, scale, NO) ==
+                    palmAllowsTap(0.06 * x, 0.06 * y, MGTrackpadNormalizedScale, NO),
+                    [name stringByAppendingString:@" other taps keep normalized palm patches"]);
+        }
+    }
+}
+
+static void checkHoldTapDistances(void) {
+    checkNormalizedBoundaries(MGTrackpadHoldTapReferenceMillimeters);
+    NSSize invalid[] = {{0, 0}, {0, 72}, {119.6, 0}, {-1, 72}, {120, -1},
+                        {1, 72}, {120, 1}, {301.64, 198.1}, {120, 500}, {NAN, 72}};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+        checkNormalizedBoundaries(invalid[i]);
+    checkPhysicalDistances(NSMakeSize(119.6, 72));
+    checkPhysicalDistances(NSMakeSize(156, 110.4));
+    checkPhysicalDistances(NSMakeSize(180, 125));
+}
+
 int main(void) {
     @autoreleasepool {
+        checkHoldTapDistances();
         MGTrackpadInteraction interaction;
         MGTrackpadInteractionInitialize(&interaction);
 
@@ -23,11 +110,11 @@ int main(void) {
             {2, 0.50, 0.60, 8.72},
             {3, 0.70, 0.60, 8.51},
         };
-        MGTrackpadInteractionObserveRawContacts(&interaction, oneFinger, 1, 1.000);
+        MGTrackpadInteractionObserveRawContacts(&interaction, oneFinger, 1, 1.000, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, oneFinger, 1, 1.000);
         MGTrackpadInteractionFinishFrame(&interaction, 1);
         float fingertips[] = {8.95, 8.72, 8.51};
-        MGTrackpadInteractionObserveRawContacts(&interaction, threeFingers, 3, 1.008);
+        MGTrackpadInteractionObserveRawContacts(&interaction, threeFingers, 3, 1.008, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, threeFingers, 3, 1.008);
         int threeFingerIdentifiers[] = {1, 2, 3};
         require(MGTrackpadInteractionContactsArrivedWithin(
@@ -37,10 +124,10 @@ int main(void) {
         require(!MGTrackpadInteractionClaimGesture(&interaction, 2), @"two gestures claimed one sequence");
         MGTrackpadInteractionFinishFrame(&interaction, 0);
 
-        MGTrackpadInteractionObserveRawContacts(&interaction, oneFinger, 1, 1.100);
+        MGTrackpadInteractionObserveRawContacts(&interaction, oneFinger, 1, 1.100, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, oneFinger, 1, 1.100);
         MGTrackpadInteractionFinishFrame(&interaction, 1);
-        MGTrackpadInteractionObserveRawContacts(&interaction, threeFingers, 3, 1.160);
+        MGTrackpadInteractionObserveRawContacts(&interaction, threeFingers, 3, 1.160, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, threeFingers, 3, 1.160);
         require(!MGTrackpadInteractionContactsArrivedWithin(
                     &interaction, threeFingerIdentifiers, 3, 0.05),
@@ -52,11 +139,11 @@ int main(void) {
                 @"ordinary fingertips were classified as broad contacts");
         require(!MGTrackpadInteractionContactsAreEligible(palms, 3),
                 @"broad palm contacts were classified as eligible");
-        require(MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.50, 0.60),
+        require(MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.50, 0.60, MGTrackpadNormalizedScale),
                 @"adjacent fingertips were rejected as a hold-tap pair");
-        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.35, 0.60),
+        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.35, 0.60, MGTrackpadNormalizedScale),
                 @"two patches from one palm were accepted as a hold-tap pair");
-        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.70, 0.60),
+        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.70, 0.60, MGTrackpadNormalizedScale),
                 @"widely separated contacts were accepted as a hold-tap pair");
         MGTrackpadContact ordinaryTapGroup[] = {
             {1, 0.30, 0.60, 8.40},
@@ -83,18 +170,18 @@ int main(void) {
             {1, 0.30, 0.60, 8.40},
             {2, 0.35, 0.60, 8.20},
         };
-        MGTrackpadInteractionObserveRawContacts(&interaction, palmPatches, 2, 1.500);
+        MGTrackpadInteractionObserveRawContacts(&interaction, palmPatches, 2, 1.500, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, palmPatches, 2, 1.500);
-        require(!MGTrackpadInteractionClaimTap(&interaction, 1),
+        require(!MGTrackpadInteractionClaimTap(&interaction, 1, NO),
                 @"clustered fingertip-sized palm patches claimed a tap");
         MGTrackpadInteractionFinishFrame(&interaction, 0);
         MGTrackpadContact normalTwoFingerTap[] = {
             {1, 0.30, 0.60, 8.40},
             {2, 0.42, 0.60, 8.20},
         };
-        MGTrackpadInteractionObserveRawContacts(&interaction, normalTwoFingerTap, 2, 1.700);
+        MGTrackpadInteractionObserveRawContacts(&interaction, normalTwoFingerTap, 2, 1.700, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, normalTwoFingerTap, 2, 1.700);
-        require(MGTrackpadInteractionClaimTap(&interaction, 1),
+        require(MGTrackpadInteractionClaimTap(&interaction, 1, NO),
                 @"normally spaced fingertips were rejected as palm patches");
         MGTrackpadInteractionFinishFrame(&interaction, 0);
         float fiveFingerAxes[] = {15.63, 8.63, 7.55, 7.72, 7.39};
@@ -117,16 +204,16 @@ int main(void) {
             {3, 0.70, 0.60, 14.68},
         };
         MGTrackpadInteractionObserveContacts(&interaction, palmContacts, 3, 2.000);
-        require(!MGTrackpadInteractionClaimTap(&interaction, 1), @"broad palm contacts claimed a tap");
+        require(!MGTrackpadInteractionClaimTap(&interaction, 1, NO), @"broad palm contacts claimed a tap");
         require(!MGTrackpadInteractionBeginPhysicalClick(&interaction, 1.0, 2),
                 @"broad palm contacts claimed a physical click");
         require(MGTrackpadInteractionClaimGesture(&interaction, 3),
                 @"palm eligibility blocked a non-tap gesture from owning the sequence");
         MGTrackpadInteractionFinishFrame(&interaction, 0);
 
-        MGTrackpadInteractionObserveRawContacts(&interaction, palmContacts, 3, 2.500);
+        MGTrackpadInteractionObserveRawContacts(&interaction, palmContacts, 3, 2.500, MGTrackpadNormalizedScale);
         MGTrackpadInteractionObserveContacts(&interaction, NULL, 0, 2.500);
-        require(!MGTrackpadInteractionClaimTap(&interaction, 1),
+        require(!MGTrackpadInteractionClaimTap(&interaction, 1, NO),
                 @"a palm removed by contact filtering claimed a hold-tap");
         MGTrackpadInteractionFinishFrame(&interaction, 0);
 

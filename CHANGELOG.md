@@ -23,6 +23,10 @@
 
 - Make the binding list narrower with shorter gesture names and macOS key symbols such as ⌘↩ and ⌥⌫. Show notes without parentheses and shorten a note only when it would crowd its action.
 
+### Fixed
+
+- Accept the same finger spacing and movement for one-finger hold-tap gestures across trackpad sizes.
+
 ## 0.14.2
 
 Released 2026-11-30.

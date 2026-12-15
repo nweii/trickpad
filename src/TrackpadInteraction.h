@@ -12,7 +12,20 @@ typedef struct {
 } MGTrackpadContact;
 
 typedef struct {
+    double x;
+    double y;
+} MGTrackpadDistanceScale;
+
+extern const NSSize MGTrackpadHoldTapReferenceMillimeters;
+extern const MGTrackpadDistanceScale MGTrackpadNormalizedScale;
+MGTrackpadDistanceScale MGTrackpadHoldTapScale(NSSize millimeters);
+BOOL MGTrackpadHoldTapDriftExceeded(double x, double y, double startX, double startY,
+                                    MGTrackpadDistanceScale scale);
+
+typedef struct {
     BOOL broadContact;
+    BOOL palmPatch;
+    BOOL holdTapPalmPatch;
     BOOL physicalClick;
     BOOL physicalDrag;
     BOOL rawContactsObserved;
@@ -34,7 +47,8 @@ void MGTrackpadInteractionInitialize(MGTrackpadInteraction *interaction);
 void MGTrackpadInteractionObserveRawContacts(MGTrackpadInteraction *interaction,
                                              const MGTrackpadContact *contacts,
                                              int contactCount,
-                                             double timestamp);
+                                             double timestamp,
+                                             MGTrackpadDistanceScale holdTapScale);
 void MGTrackpadInteractionObserveContacts(MGTrackpadInteraction *interaction,
                                           const MGTrackpadContact *contacts,
                                           int contactCount,
@@ -46,7 +60,8 @@ BOOL MGTrackpadInteractionContactsAreEligible(const float *majorAxes,
 BOOL MGTrackpadInteractionContactsFormHoldTapPair(float firstX,
                                                   float firstY,
                                                   float secondX,
-                                                  float secondY);
+                                                  float secondY,
+                                                  MGTrackpadDistanceScale scale);
 BOOL MGTrackpadInteractionContactsFormTapGroup(const MGTrackpadContact *contacts,
                                                int contactCount);
 BOOL MGTrackpadInteractionFiveFingerContactsAreEligible(const float *majorAxes,
@@ -72,7 +87,7 @@ BOOL MGTrackpadInteractionClaimGesture(MGTrackpadInteraction *interaction,
 BOOL MGTrackpadInteractionClaimPalmSafeGesture(MGTrackpadInteraction *interaction,
                                                NSUInteger owner);
 BOOL MGTrackpadInteractionClaimTap(MGTrackpadInteraction *interaction,
-                                   NSUInteger owner);
+                                   NSUInteger owner, BOOL oneFingerHoldTap);
 void MGTrackpadInteractionObserveBoundScrollFamily(MGTrackpadInteraction *interaction,
                                                    int activeContactCount,
                                                    int requiredContactCount,

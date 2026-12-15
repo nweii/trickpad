@@ -22,6 +22,7 @@ void MTUnregisterContactFrameCallback(MGMultitouchDeviceRef, MTContactCallbackFu
 void MTDeviceStop(MGMultitouchDeviceRef);
 bool MTDeviceIsRunning(MGMultitouchDeviceRef);
 void MTDeviceGetFamilyID(MGMultitouchDeviceRef, int *);
+OSStatus MTDeviceGetSensorSurfaceDimensions(MGMultitouchDeviceRef, int *, int *) __attribute__((weak_import));
 OSStatus MTDeviceGetDeviceID(MGMultitouchDeviceRef, uint64_t *) __attribute__((weak_import));
 
 static const int kBuiltinTrackpadFamilyIDs[] = {
@@ -53,6 +54,7 @@ typedef struct {
     MGMultitouchFrameworkFunctions framework;
     void *frameworkContext;
     CFMutableArrayRef deviceList;
+    NSMapTable *trackpadSizes;
     MGMultitouchContactCallback trackpadCallback;
     MGMultitouchContactCallback mouseCallback;
     MGMultitouchDeviceRemovedCallback deviceRemovedCallback;
@@ -106,6 +108,11 @@ static uint64_t deviceID(void *context, MGMultitouchDeviceRef device) {
     return identifier;
 }
 
+static OSStatus surfaceDimensions(void *context, MGMultitouchDeviceRef device, int *width, int *height) {
+    return MTDeviceGetSensorSurfaceDimensions
+        ? MTDeviceGetSensorSurfaceDimensions(device, width, height) : -1;
+}
+
 static bool deviceIsRunning(void *context, MGMultitouchDeviceRef device) {
     return MTDeviceIsRunning(device);
 }
@@ -141,6 +148,7 @@ static MGMultitouchFrameworkFunctions productionFrameworkFunctions(void) {
         createDeviceList,
         deviceFamilyID,
         deviceID,
+        surfaceDimensions,
         deviceIsRunning,
         registerCallback,
         unregisterCallback,
@@ -181,6 +189,13 @@ static void startDeviceAtIndex(MGMultitouchDeviceLifecycleState *state,
                                           state->mouseCallback);
         state->framework.startDevice(state->frameworkContext, device);
     } else if (kind == MGMultitouchDeviceTrackpad) {
+        int width = 0, height = 0;
+        NSSize size = NSZeroSize;
+        if (state->framework.surfaceDimensions(state->frameworkContext, device, &width, &height) == 0)
+            size = NSMakeSize(width / 100.0, height / 100.0);
+        @synchronized (state->trackpadSizes) {
+            [state->trackpadSizes setObject:[NSValue valueWithSize:size] forKey:(id)device];
+        }
         state->framework.registerCallback(state->frameworkContext, device,
                                           state->trackpadCallback);
         state->framework.startDevice(state->frameworkContext, device);
@@ -216,6 +231,9 @@ static void stopDeviceList(MGMultitouchDeviceLifecycleState *state) {
         MGMultitouchDeviceRef device = (MGMultitouchDeviceRef)CFArrayGetValueAtIndex(state->deviceList, i);
         stopDeviceAtIndex(state, device, i);
     }
+    @synchronized (state->trackpadSizes) {
+        [state->trackpadSizes removeAllObjects];
+    }
 }
 
 static void scheduleDeviceReplacement(MGMultitouchDeviceLifecycle *lifecycle,
@@ -247,6 +265,9 @@ static BOOL replaceDeviceWithID(MGMultitouchDeviceLifecycleState *state,
             if (state->framework.deviceID(state->frameworkContext, oldDevice) == newDeviceID) {
                 if (state->framework.isRunning(state->frameworkContext, oldDevice))
                     stopDeviceAtIndex(state, oldDevice, old);
+                @synchronized (state->trackpadSizes) {
+                    [state->trackpadSizes removeObjectForKey:(id)oldDevice];
+                }
                 oldIndex = old;
                 break;
             }
@@ -357,6 +378,11 @@ static void multitouchDeviceRemoved(void *refCon, io_iterator_t iterator) {
     self = [super init];
     if (self != nil) {
         _state = calloc(1, sizeof(MGMultitouchDeviceLifecycleState));
+        // The callback supplies the device pointer, even when a replacement
+        // has the same numeric ID. The framework list owns these opaque keys.
+        _state->trackpadSizes = [[NSMapTable alloc]
+            initWithKeyOptions:NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality
+                  valueOptions:NSPointerFunctionsStrongMemory capacity:0];
         _state->framework = functions;
         _state->frameworkContext = context;
         _state->trackpadCallback = trackpadCallback;
@@ -365,6 +391,13 @@ static void multitouchDeviceRemoved(void *refCon, io_iterator_t iterator) {
         _state->observeDeviceChanges = (context == NULL);
     }
     return self;
+}
+
+- (NSSize)trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)device {
+    @synchronized (_state->trackpadSizes) {
+        NSValue *size = [_state->trackpadSizes objectForKey:(id)device];
+        return size ? size.sizeValue : NSZeroSize;
+    }
 }
 
 - (void)start {
@@ -437,6 +470,7 @@ static void multitouchDeviceRemoved(void *refCon, io_iterator_t iterator) {
         IOObjectRelease(_state->removedIterator);
     if (_state->notificationPort != NULL)
         IONotificationPortDestroy(_state->notificationPort);
+    [_state->trackpadSizes release];
     free(_state);
     [super dealloc];
 }
