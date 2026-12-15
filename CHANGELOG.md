@@ -14,6 +14,11 @@
 
 ## Unreleased
 
+### Added
+
+- Bind a gesture on both Magic Mouse and trackpad with `[SHARED]`, or in one app with `[SHARED."App"]`. Override individual gestures in a device table. Earlier builds report `[SHARED]` as an unknown section and skip its bindings.
+- Show shared bindings once under **Mouse and Trackpad** in **Current Gestures**. Show each device's binding and comment separately when one device overrides or turns off a shared binding. Skipped shared lines appear dimmed under **Mouse and Trackpad**.
+
 ### Changed
 
 - Make the binding list narrower with shorter gesture names and macOS key symbols such as ⌘↩ and ⌥⌫. Show notes without parentheses and shorten a note only when it would crowd its action.

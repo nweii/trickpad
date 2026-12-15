@@ -49,6 +49,25 @@ int main(int argc, const char *argv[]) {
         require(warnsAbout(taken, @"Mission Control"),
                 @"the warning must name the built-in gesture it found");
 
+        NSArray *shared = MGSystemGestureConflicts(twoFingerTap, twoFingerTap,
+            ^NSNumber *(NSString *domains, NSString *key) {
+                if ([key isEqualToString:@"MouseTwoFingerDoubleTapGesture"]) return @1;
+                if ([key isEqualToString:@"TrackpadTwoFingerDoubleTapGesture"]) return @1;
+                return nil;
+            });
+        require([shared count] == 2, @"a shared binding with claims on both devices must warn twice");
+        BOOL mouseReport = NO, trackpadReport = NO;
+        for (NSString *warning in shared) {
+            if ([warning hasPrefix:@"Your Mouse two-finger-tap binding "])
+                mouseReport = [warning containsString:@"Mission Control"] &&
+                    ![warning containsString:@"Smart zoom"];
+            if ([warning hasPrefix:@"Your Trackpad two-finger-tap binding "])
+                trackpadReport = [warning containsString:@"Smart zoom"] &&
+                    ![warning containsString:@"Mission Control"];
+        }
+        require(mouseReport, @"the shared mouse binding must warn about Mission Control only");
+        require(trackpadReport, @"the shared trackpad binding must warn about Smart zoom only");
+
         NSArray *free = MGSystemGestureConflicts(twoFingerTap, none,
             ^NSNumber *(NSString *domains, NSString *key) {
                 return [key isEqualToString:@"MouseTwoFingerDoubleTapGesture"] ? @0 : nil;

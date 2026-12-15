@@ -1,6 +1,5 @@
-// Checks that Current Gestures treats a mouse and a trackpad binding as one
-// only when they map the gesture to the same thing. Parses a real
-// configuration, so the comparison sees every field the parser produces.
+// Checks Current Gestures sections and mapping comparisons against a parsed
+// configuration, including shared declarations and per-device overrides.
 
 #import <Foundation/Foundation.h>
 #import "BindingMapping.h"
@@ -42,13 +41,87 @@ static BOOL sameMapping(NSDictionary *settings, NSString *application, NSString 
     return [MGBindingMapping(mouse) isEqual:MGBindingMapping(trackpad)];
 }
 
+static NSDictionary *checkRow(ConfigResult *result, NSString *device, NSString *scope,
+                             NSString *name, NSString *action) {
+    NSString *commands = [device isEqual:@"Mouse"] ? @"MagicMouseCommands" : @"TrackpadCommands";
+    NSDictionary *binding = bindingFor(result.settings, commands, scope, name);
+    NSDictionary *source = [result sourceForDevice:device application:scope gesture:name];
+    return MGBindingMenuRow(scope, [Config humanNameForGesture:name], binding, source,
+                            action, binding[@"OpenURL"] ?: @"");
+}
+
+static void checkMenuSections(ConfigResult *result) {
+    NSString *global = @"All Applications";
+    NSMutableArray *deviceRows = [NSMutableArray array];
+    for (NSString *device in @[@"Mouse", @"Trackpad"]) {
+        BOOL mouse = [device isEqual:@"Mouse"];
+        [deviceRows addObject:@[
+            checkRow(result, device, global, @"Three-Finger Click", @"Return"),
+            checkRow(result, device, global, @"Three-Swipe-Left", @"Escape"),
+            checkRow(result, device, global, @"Three-Swipe-Right", mouse ? @"Tab" : @"Off"),
+            checkRow(result, device, @"Finder", @"Three-Swipe-Up", @"Open in Browser"),
+            checkRow(result, device, @"Finder", @"Three-Finger Tap", mouse ? @"Say Next Tab" : @"Next Tab"),
+            checkRow(result, device, global, mouse ? @"Middle-Fix Index-Near-Tap" : @"One-Fix Left-Tap", @"Escape"),
+            checkRow(result, device, global, mouse ? @"Index-Fix Middle-Near-Tap" : @"One-Fix Right-Tap", @"Run sequence (1 action)"),
+            checkRow(result, device, global, @"Two-Finger Double-Tap", @"Run sequence (2 actions)"),
+            checkRow(result, device, @"Finder", @"Three-Finger Click", @"Space"),
+        ]];
+    }
+    NSArray *skipped = @[@{@"Device": @"Shared", @"Title": @"four-finger-tap", @"Reason": @"trackpad gesture"}];
+    NSArray *sections = MGBindingSections(deviceRows[0], deviceRows[1], @{@"Shared": skipped});
+    NSArray *shared = sections[0][1];
+    NSArray *mouse = sections[1][1];
+    NSArray *trackpad = [sections count] == 3 ? sections[2][1] : @[];
+    expect([sections[0][0] isEqual:@"Mouse and Trackpad"] && [shared count] == 5 &&
+           [[shared valueForKeyPath:@"Source.Comment"] isEqual:@[@"enter", @"link", @"announce", @"close it", @"repeat"]],
+           "shared declarations and identical device mappings appear once, in file order, with their source comments");
+    expect([mouse count] == 4 && [trackpad count] == 4 &&
+           [mouse[0][@"Action"] isEqual:@"Escape"] && [mouse[1][@"Action"] isEqual:@"Tab"] &&
+           [trackpad[0][@"Action"] isEqual:@"Escape"] && [trackpad[1][@"Action"] isEqual:@"Off"] &&
+           [mouse[0][@"Source"][@"Comment"] length] == 0 && [mouse[1][@"Source"][@"Comment"] isEqual:@"forward"] &&
+           [trackpad[0][@"Source"][@"Comment"] isEqual:@"back"] && [trackpad[1][@"Source"][@"Comment"] isEqual:@"native"] &&
+           [mouse[3][@"Gesture"] isEqual:@"Finder · Click with three fingers"] &&
+           [mouse[3][@"Source"][@"Comment"] isEqual:@"Finder space"] && [trackpad[3][@"Source"][@"Comment"] length] == 0,
+           "same-action and Off overrides split onto their devices, each with its own comment");
+    expect([mouse count] > 2 && [trackpad count] > 2 &&
+           [mouse[2][@"Action"] isEqual:@"Run sequence (1 action)"] && [trackpad[2][@"Action"] isEqual:mouse[2][@"Action"]],
+           "different device sequences with the same menu summary stay separate");
+    expect([shared count] > 2 && [shared[1][@"Gesture"] isEqual:@"Finder · Swipe up with three fingers"] &&
+           [shared[1][@"Action"] isEqual:@"Open in Browser"] &&
+           [shared[1][@"Detail"] isEqual:@"Mouse: https://example.com/m\nTrackpad: https://example.com/t"] &&
+           [shared[2][@"Action"] isEqual:@"Mouse: Say Next Tab · Trackpad: Next Tab"],
+           "a shared app row identifies different inherited actions and URL details");
+    expect([shared count] >= 4 && [shared[3][@"Tooltip"] isEqual:@"Mouse: close it\nTrackpad: dismiss it"],
+           "merged device lines retain both different comments in the tooltip");
+
+    NSArray *skippedWithLiveRows = sections[0][2];
+    sections = MGBindingSections(@[], @[], @{@"Shared": skipped});
+    expect([skippedWithLiveRows isEqual:skipped] && [sections count] == 3 && [sections[0][0] isEqual:@"Mouse and Trackpad"] &&
+           [sections[0][1] count] == 0 && [sections[0][2] isEqual:skipped] &&
+           [sections[1][0] isEqual:@"Mouse only"] && [sections[2][0] isEqual:@"Trackpad only"],
+           "skipped shared lines have a shared section even without a live pair");
+    sections = MGBindingSections(mouse, @[], @{});
+    expect([sections count] == 2 && [sections[0][0] isEqual:@"Mouse"] && [sections[1][0] isEqual:@"Trackpad"],
+           "without shared bindings or skipped shared lines the device titles are Mouse and Trackpad");
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *toml =
             @"[GENERAL]\n"
             @"config-version = 3\n"
             @"\n"
+            @"[SHARED]\n"
+            @"three-finger-click = { action = \"return\", haptic = false } # enter\n"
+            @"three-finger-swipe-left = \"escape\" # back\n"
+            @"three-finger-swipe-right = \"tab\" # forward\n"
+            @"[SHARED.\"Finder\"]\n"
+            @"three-finger-click = \"space\" # Finder space\n"
+            @"three-finger-swipe-up = { say = \"Done\" } # link\n"
+            @"three-finger-tap = { say = \"Done\" } # announce\n"
             @"[MOUSE]\n"
+            @"three-finger-swipe-left = \"esc\"\n"
+            @"three-finger-swipe-up = \"url:https://example.com/m\"\n"
             @"hold-left-tap-right = [\"escape\"]\n"
             @"hold-right-tap-left = \"escape\"   # close it\n"
             @"two-finger-tap = { action = \"middle-click\", defer = true }\n"
@@ -58,12 +131,14 @@ int main(void) {
             @"hold-two-tap-right = \"left-cmd+a\"\n"
             @"\n"
             @"[TRACKPAD]\n"
+            @"three-finger-swipe-right = \"off\" # native\n"
+            @"three-finger-swipe-up = \"url:https://example.com/t\"\n"
             @"\n"
             @"hold-left-tap-right = [\"space\"]\n"
             @"hold-right-tap-left = \"esc\"  # dismiss it\n"
             @"two-finger-tap = \"middle-click\"\n"
             @"three-finger-tap = \"next-tab\"\n"
-            @"two-finger-double-tap = [\"⌘escape\", \"wait:15\", \"next-tab\"]\n"
+            @"two-finger-double-tap = [\"⌘escape\", \"wait:15\", \"next-tab\"] # repeat\n"
             @"hold-two-tap-left = { action = \"escape\", haptic = false }\n"
             @"hold-two-tap-right = \"right-cmd+a\"\n"
             @"[MOUSE.\"Notes\"]\n"
@@ -74,6 +149,8 @@ int main(void) {
             @"three-finger-tap = { action = \"escape\", sound = \"Glass\" }\n"
             @"hold-two-tap-left = \"next-tab\"\n"
             @"hold-two-tap-right = [\"escape\", \"wait:10\", \"space\"]\n"
+            @"[TRACKPAD.\"Finder\"]\n"
+            @"three-finger-click = \"space\"\n"
             @"[TRACKPAD.\"Notes\"]\n"
             @"hold-left-tap-right = { say = \"Done\" }\n"
             @"hold-right-tap-left = { say = \"Done\" }\n"
@@ -88,8 +165,9 @@ int main(void) {
             fprintf(stderr, "cannot write check configuration: %s\n", [[error description] UTF8String]);
             return 1;
         }
-        NSArray *problems = nil;
-        NSDictionary *settings = [Config settingsFromFile:path problems:&problems];
+        ConfigResult *result = [Config resultFromFile:path];
+        NSDictionary *settings = result.settings;
+        NSArray *problems = [result.diagnostics valueForKey:@"Message"];
         [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
         expect([problems count] == 0, "the check configuration parses without problems");
         for (id problem in problems)
@@ -124,6 +202,8 @@ int main(void) {
                "different built-ins keep their command names");
         expect(!sameMapping(settings, @"Notes", @"hold-two-tap-right"),
                "sequence wait durations are part of the mapping");
+
+        checkMenuSections(result);
 
         NSString *fnHold = [Config canonicalGestureName:@"Fn+Index-Fix Middle-Far-Tap"
                                                 inSlugs:[Config mouseGestureSlugs]];

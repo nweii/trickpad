@@ -305,12 +305,401 @@ static NSUInteger stringOccurrenceCount(NSString *source, NSString *needle) {
     return count;
 }
 
+static void expectSharedEqual(NSString *label, id expected, id actual) {
+    if (expected != actual && ![expected isEqual:actual])
+        fail(label, expected ?: @"none", actual ?: @"none");
+}
+
+static NSDictionary *expectSharedBinding(ConfigResult *result, NSString *device,
+                                          NSString *scope, NSString *gesture,
+                                          NSDictionary *expected) {
+    NSDictionary *binding = bindingForApplication(result.settings, device, scope, gesture);
+    NSString *label = [NSString stringWithFormat:@"shared %@ / %@ / %@", device, scope, gesture];
+    if (expected == nil || binding == nil) {
+        expectSharedEqual(label, expected, binding);
+        return binding;
+    }
+    for (NSString *key in expected)
+        expectSharedEqual([label stringByAppendingFormat:@" %@", key], expected[key], binding[key]);
+    return binding;
+}
+
+static NSUInteger sharedSourceLine(NSString *text, NSString *line) {
+    return [[text componentsSeparatedByString:@"\n"] indexOfObject:line] + 1;
+}
+
+static void expectSharedSource(ConfigResult *result, NSString *device, NSString *scope,
+                               NSString *gesture, NSString *table, NSString *slug,
+                               BOOL fn, NSUInteger line, NSString *comment) {
+    NSString *label = [NSString stringWithFormat:@"shared source %@ / %@ / %@", device, scope, gesture];
+    NSMutableDictionary *expected = [NSMutableDictionary dictionaryWithDictionary:
+        @{@"Table": table, @"Scope": scope, @"Slug": slug, @"Fn": @(fn), @"Line": @(line)}];
+    if (comment != nil)
+        expected[@"Comment"] = comment;
+    expectSharedEqual(label, expected, [result sourceForDevice:device application:scope gesture:gesture]);
+    expectSharedEqual([label stringByAppendingString:@" menu comment"], comment,
+                      [result commentForDevice:device application:scope gesture:gesture]);
+}
+
+static NSDictionary *expectSharedDiagnostic(ConfigResult *result, NSUInteger line, NSString *reason) {
+    NSString *prefix = [NSString stringWithFormat:@"line %lu:", (unsigned long)line];
+    NSMutableArray *matches = [NSMutableArray array];
+    for (NSDictionary *diagnostic in result.diagnostics) {
+        if ([diagnostic[@"Message"] hasPrefix:prefix])
+            [matches addObject:diagnostic];
+    }
+    expectSharedEqual([@"shared diagnostic at original " stringByAppendingString:prefix],
+                      @1, @([matches count]));
+    NSDictionary *diagnostic = [matches firstObject];
+    if (reason != nil) {
+        expectSharedEqual(prefix, @"Shared", diagnostic[@"Device"]);
+        expectSharedEqual(prefix, reason, diagnostic[@"Reason"]);
+        NSString *message = [NSString stringWithFormat:@"%@  %@\n          %@", prefix,
+                             diagnostic[@"Title"], reason];
+        expectSharedEqual(@"shared diagnostic presents its source and reason", message, diagnostic[@"Message"]);
+    }
+    return diagnostic;
+}
+
+static void checkSharedTablePrecedence(void) {
+    NSString *shared = @"[SHARED]\n"
+                       @"hold-left-tap-right = \"return\" # enter\n"
+                       @"hold-right-tap-left = \"escape\" # close\n"
+                       @"three-finger-tap = { action = [\"mission-control\", \"url:things:///show\"], defer = true, sound = \"Glass\", say = \"done\" }\n"
+                       @"two-finger-tap = \"return\"";
+    NSString *mouse = @"[MOUSE]\n"
+                      @"tap-left-hold-right = \"tab\"\n"
+                      @"three-finger-tap = \"escape\"\n"
+                      @"two-finger-tap = \"not-a-key\"";
+    NSString *trackpad = @"[TRACKPAD]\n"
+                         @"hold-right-tap-left = \"off\" # native\n"
+                         @"hold-left-tap-right = { haptic = false }";
+    NSString *sharedApp = @"[SHARED.\"Finder\"]\n"
+                          @"hold-left-tap-right = \"tab\" # switch\n"
+                          @"hold-right-tap-left = \"return\" # reopen";
+    NSString *mouseApp = @"[MOUSE.\"Finder\"]\n"
+                         @"hold-left-tap-right = \"space\"\n"
+                         @"hold-right-tap-left = \"not-a-key\"";
+    for (NSArray *order in @[@[shared, mouse, trackpad, sharedApp, mouseApp],
+                              @[mouseApp, sharedApp, trackpad, mouse, shared]]) {
+        NSString *text = [order componentsJoinedByString:@"\n\n"];
+        ConfigResult *result = parseResult(text);
+        NSString *global = @"All Applications";
+        expectSharedEqual(@"shared malformed overrides report once", @3, @([result.diagnostics count]));
+        expectSharedDiagnostic(result, sharedSourceLine(text, @"two-finger-tap = \"not-a-key\""), nil);
+        expectSharedDiagnostic(result, sharedSourceLine(text, @"hold-left-tap-right = { haptic = false }"), nil);
+        expectSharedDiagnostic(result, sharedSourceLine(text, @"hold-right-tap-left = \"not-a-key\""), nil);
+        expectSharedEqual(@"shared count excludes malformed overrides and off", @8, result.settings[@"BindingCount"]);
+
+        for (NSString *gesture in @[@"Index-Fix Middle-Near-Tap", @"Index-Fix Middle-Far-Tap"]) {
+            expectSharedBinding(result, @"MagicMouseCommands", global, gesture, @{@"Enable": @YES, @"KeyCode": @36});
+            expectSharedSource(result, @"Mouse", global, gesture, @"SHARED", @"hold-left-tap-right", NO,
+                               sharedSourceLine(text, @"hold-left-tap-right = \"return\" # enter"), @"enter");
+            expectSharedBinding(result, @"MagicMouseCommands", @"Finder", gesture, @{@"Enable": @YES, @"KeyCode": @49});
+            expectSharedSource(result, @"Mouse", @"Finder", gesture, @"MOUSE", @"hold-left-tap-right", NO,
+                               sharedSourceLine(text, @"hold-left-tap-right = \"space\""), nil);
+        }
+        for (NSString *gesture in @[@"Middle-Fix Index-Near-Tap", @"Middle-Fix Index-Far-Tap"]) {
+            expectSharedBinding(result, @"MagicMouseCommands", global, gesture, @{@"Enable": @YES, @"KeyCode": @48});
+            expectSharedSource(result, @"Mouse", global, gesture, @"MOUSE", @"hold-right-tap-left", NO,
+                               sharedSourceLine(text, @"tap-left-hold-right = \"tab\""), nil);
+            expectSharedBinding(result, @"MagicMouseCommands", @"Finder", gesture, @{@"Enable": @YES, @"KeyCode": @36});
+            expectSharedSource(result, @"Mouse", @"Finder", gesture, @"SHARED", @"hold-right-tap-left", NO,
+                               sharedSourceLine(text, @"hold-right-tap-left = \"return\" # reopen"), @"reopen");
+        }
+        expectSharedBinding(result, @"TrackpadCommands", global, @"One-Fix Right-Tap", @{@"Enable": @YES, @"KeyCode": @36});
+        expectSharedBinding(result, @"TrackpadCommands", global, @"One-Fix Left-Tap", @{@"Enable": @NO});
+        expectSharedSource(result, @"Trackpad", global, @"One-Fix Left-Tap", @"TRACKPAD", @"hold-right-tap-left", NO,
+                           sharedSourceLine(text, @"hold-right-tap-left = \"off\" # native"), @"native");
+        expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"One-Fix Right-Tap", @{@"Enable": @YES, @"KeyCode": @48});
+        expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"One-Fix Left-Tap", @{@"Enable": @YES, @"KeyCode": @36});
+        expectSharedSource(result, @"Trackpad", @"Finder", @"One-Fix Right-Tap", @"SHARED", @"hold-left-tap-right", NO,
+                           sharedSourceLine(text, @"hold-left-tap-right = \"tab\" # switch"), @"switch");
+        expectSharedBinding(result, @"MagicMouseCommands", global, @"Two-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36});
+
+        NSDictionary *mouseTap = expectSharedBinding(result, @"MagicMouseCommands", global, @"Three-Finger Tap",
+                                                       @{@"Enable": @YES, @"KeyCode": @53});
+        if ([mouseTap[@"Defer"] boolValue] || mouseTap[@"Sequence"] != nil ||
+            mouseTap[@"ConfirmSound"] != nil || mouseTap[@"ConfirmSpeech"] != nil)
+            fail(@"shared global device override replaces the action and all options", @"escape alone", mouseTap);
+        NSDictionary *trackpadTap = expectSharedBinding(result, @"TrackpadCommands", global, @"Three-Finger Tap",
+            @{@"Enable": @YES, @"Defer": @YES, @"ConfirmSound": @"Glass", @"ConfirmSpeech": @"done"});
+        NSArray *steps = trackpadTap[@"Sequence"];
+        if ([steps count] != 2 || ![steps[0][@"Command"] isEqual:@"Mission Control"] ||
+            ![steps[1][@"OpenURL"] isEqual:@"things:///show"])
+            fail(@"shared accepts sequence action forms", @"Mission Control then URL", steps);
+    }
+}
+
+static void checkSharedAppOptions(void) {
+    ConfigResult *result = parseResult(
+        @"[SHARED]\nthree-finger-tap = { action = \"escape\", defer = true, sound = \"Glass\" }\n"
+         @"two-finger-tap = \"return\"\nhold-left-tap-right = \"return\"\n"
+         @"[MOUSE]\nthree-finger-tap = { action = \"tab\", sound = \"Funk\" }\n"
+         @"[SHARED.\"Finder\"]\ninherit = false\nthree-finger-tap = { say = \"ready\", haptic = false } # both\n"
+         @"two-finger-tap = \"off\"\nhold-right-tap-left = \"space\"\n"
+         @"[MOUSE.\"Finder\"]\ninherit = true\nthree-finger-tap = { defer = true }\ntwo-finger-tap = \"tab\"\n"
+         @"[TRACKPAD.\"Finder\"]\ntwo-finger-tap = { haptic = true }\n");
+    expectSharedEqual(@"shared app options resolve through four layers", @0, @([result.diagnostics count]));
+    NSDictionary *mouseTap = expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Three-Finger Tap",
+        @{@"Enable": @YES, @"KeyCode": @48, @"Defer": @YES, @"ConfirmSound": @"Funk", @"ConfirmSpeech": @"ready"});
+    expectSharedEqual(@"shared app haptics are ignored on mouse", nil, mouseTap[@"HapticFeedback"]);
+    expectSharedSource(result, @"Mouse", @"Finder", @"Three-Finger Tap", @"MOUSE", @"three-finger-tap", NO, 14, nil);
+    expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"Three-Finger Tap",
+        @{@"Enable": @YES, @"KeyCode": @53, @"Defer": @YES, @"ConfirmSound": @"Glass",
+          @"ConfirmSpeech": @"ready", @"HapticFeedback": @NO});
+    expectSharedSource(result, @"Trackpad", @"Finder", @"Three-Finger Tap", @"SHARED", @"three-finger-tap", NO, 9, @"both");
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Two-Finger Tap", @{@"Enable": @YES, @"KeyCode": @48});
+    expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"Two-Finger Tap", @{@"Enable": @NO, @"HapticFeedback": @YES});
+    expectSharedEqual(@"device inherit true overrides shared inherit false", @YES,
+                      @(![applicationScope(result.settings, @"MagicMouseCommands", @"Finder")[@"InheritGlobalBindings"] isEqual:@NO]));
+    expectSharedEqual(@"shared inherit false still applies to trackpad", @NO,
+                      applicationScope(result.settings, @"TrackpadCommands", @"Finder")[@"InheritGlobalBindings"]);
+    expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"One-Fix Left-Tap", @{@"Enable": @YES, @"KeyCode": @49});
+
+    result = parseResult(@"[SHARED]\nhold-left-tap-right = \"return\"\n"
+                         @"[SHARED.\"Finder\"]\ninherit = false\nhold-right-tap-left = \"escape\"\n"
+                         @"[MOUSE.\"com.apple.finder\"]\nhold-left-tap-right = \"space\"");
+    for (NSString *device in @[@"MagicMouseCommands", @"TrackpadCommands"])
+        expectSharedEqual(@"shared inherit false applies to both devices without override", @NO,
+                          applicationScope(result.settings, device, @"Finder")[@"InheritGlobalBindings"]);
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Middle-Fix Index-Near-Tap", @{@"Enable": @YES, @"KeyCode": @53});
+    expectSharedBinding(result, @"MagicMouseCommands", @"com.apple.finder", @"Index-Fix Middle-Near-Tap", @{@"Enable": @YES, @"KeyCode": @49});
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Index-Fix Middle-Near-Tap", nil);
+    expectSharedEqual(@"app selectors are not merged by display name or bundle ID", nil,
+                      applicationScope(result.settings, @"TrackpadCommands", @"com.apple.finder"));
+
+    result = parseResult(@"[SHARED.\"Finder\"]\ninherit = true\n"
+                         @"[TRACKPAD.\"Finder\"]\ninherit = false");
+    expectSharedEqual(@"device inherit false overrides shared inherit true", @NO,
+                      applicationScope(result.settings, @"TrackpadCommands", @"Finder")[@"InheritGlobalBindings"]);
+    expectSharedEqual(@"shared inherit true remains enabled on mouse", @YES,
+                      @(![applicationScope(result.settings, @"MagicMouseCommands", @"Finder")[@"InheritGlobalBindings"] isEqual:@NO]));
+
+    NSString *partial = @"[MOUSE]\nthree-finger-tap = \"return\"\n"
+                         @"[SHARED.\"Finder\"]\nthree-finger-tap = { defer = true }\n";
+    result = parseResult(partial);
+    expectSharedEqual(@"one missing inherited action rejects the shared options-only line once", @1, @([result.diagnostics count]));
+    expectSharedDiagnostic(result, 4, @"no action to inherit for this gesture; set action in this binding");
+    for (NSString *device in @[@"MagicMouseCommands", @"TrackpadCommands"])
+        expectSharedBinding(result, device, @"Finder", @"Three-Finger Tap", nil);
+    result = parseResult([partial stringByAppendingString:@"[TRACKPAD.\"Finder\"]\nthree-finger-tap = \"tab\""]);
+    expectSharedEqual(@"shadowed shared app entry needs no lower action", @0, @([result.diagnostics count]));
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Three-Finger Tap",
+                        @{@"Enable": @YES, @"KeyCode": @36, @"Defer": @YES});
+    result = parseResult([partial stringByAppendingString:@"[GENERAL]\nenable-trackpad = false"]);
+    expectSharedEqual(@"disabled device needs no lower action", @0, @([result.diagnostics count]));
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Three-Finger Tap",
+                        @{@"Enable": @YES, @"KeyCode": @36, @"Defer": @YES});
+}
+
+static void checkSharedFunctionLayers(void) {
+    ConfigResult *result = parseResult(
+        @"[SHARED]\nthree-finger-tap = \"escape\"\nfunction_three-finger-tap = \"return\" # Fn action\n"
+         @"\"fn+tap-three-finger\" = \"tab\"\n\"function+hold-right-tap-left\" = \"space\"\n"
+         @"[MOUSE]\nfn_three-finger-tap = \"off\" # no Fn fallback\n"
+         @"[TRACKPAD]\nthree-finger-tap = \"tab\"\n"
+         @"[SHARED.\"Finder\"]\nfn_three-finger-tap = \"space\"\n"
+         @"[MOUSE.\"Finder\"]\n\"fn+three-finger-tap\" = \"return\"\n");
+    NSString *global = @"All Applications";
+    expectSharedEqual(@"shared Fn aliases duplicate only within authored table", @1, @([result.diagnostics count]));
+    expectSharedDiagnostic(result, 4, @"duplicate Fn-qualified binding for \"three-finger-tap\"");
+    expectSharedEqual(@"shared plain and Fn layers count independently", @6, result.settings[@"BindingCount"]);
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @53});
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Fn+Three-Finger Tap", @{@"Enable": @NO});
+    expectSharedSource(result, @"Mouse", global, @"Fn+Three-Finger Tap", @"MOUSE", @"three-finger-tap", YES, 7, @"no Fn fallback");
+    expectSharedBinding(result, @"TrackpadCommands", global, @"Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @48});
+    expectSharedBinding(result, @"TrackpadCommands", global, @"Fn+Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36});
+    expectSharedSource(result, @"Trackpad", global, @"Fn+Three-Finger Tap", @"SHARED", @"three-finger-tap", YES, 3, @"Fn action");
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Fn+Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36});
+    expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"Fn+Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @49});
+    for (NSString *gesture in @[@"Fn+Middle-Fix Index-Near-Tap", @"Fn+Middle-Fix Index-Far-Tap"])
+        expectSharedBinding(result, @"MagicMouseCommands", global, gesture, @{@"Enable": @YES, @"KeyCode": @49});
+
+    result = parseResult(@"[SHARED]\nfn_three-finger-tap = \"off\" # muted\n"
+                         @"[SHARED.\"Finder\"]\nfunction_three-finger-tap = { haptic = false }\n"
+                         @"[MOUSE.\"Finder\"]\nfn_three-finger-tap = \"return\"");
+    expectSharedEqual(@"shared global off and inherited off are valid", @0, @([result.diagnostics count]));
+    expectSharedEqual(@"only explicit re-enabling counts", @1, result.settings[@"BindingCount"]);
+    for (NSString *device in @[@"MagicMouseCommands", @"TrackpadCommands"])
+        expectSharedBinding(result, device, global, @"Fn+Three-Finger Tap", @{@"Enable": @NO});
+    expectSharedSource(result, @"Trackpad", global, @"Fn+Three-Finger Tap", @"SHARED", @"three-finger-tap", YES, 2, @"muted");
+    expectSharedBinding(result, @"TrackpadCommands", @"Finder", @"Fn+Three-Finger Tap", @{@"Enable": @NO, @"HapticFeedback": @NO});
+    expectSharedBinding(result, @"MagicMouseCommands", @"Finder", @"Fn+Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36});
+}
+
+static void checkSharedInvalidDeclarations(void) {
+    ConfigResult *result = parseResult(
+        @"[SHARED]\nfour-finger-tap = 'return' # move me\ntwo-finger-click = \"return\"\nmade-up-gesture = \"return\"\n"
+         @"three-finger-tap = { action = \"return\", haptic = false }\n"
+         @"[SHARED.\"Finder\"]\nfour-finger-tap = \"return\"\ntwo-finger-click = \"return\"\n"
+         @"[SHARED.\"Finder\".Nested]\nhold-right-tap-left = \"escape\"\n"
+         @"[shared]\nthree-finger-swipe-up = \"escape\"");
+    expectSharedEqual(@"shared invalid entries each report exactly once", @7, @([result.diagnostics count]));
+    expectSharedEqual(@"shared device-only diagnostic quotes source", @"four-finger-tap = 'return' # move me",
+                      expectSharedDiagnostic(result, 2, @"four-finger-tap is a trackpad gesture; move this line to [TRACKPAD]")[@"Title"]);
+    expectSharedDiagnostic(result, 3, @"two-finger-click is a mouse gesture; move this line to [MOUSE]");
+    expectSharedDiagnostic(result, 4, @"no shared gesture named \"made-up-gesture\"");
+    expectSharedDiagnostic(result, 7, @"four-finger-tap is a trackpad gesture; move this line to [TRACKPAD.\"Finder\"]");
+    expectSharedDiagnostic(result, 8, @"two-finger-click is a mouse gesture; move this line to [MOUSE.\"Finder\"]");
+    expectSharedEqual(@"shared nested diagnostic quotes source", @"[SHARED.\"Finder\".Nested]",
+                      expectSharedDiagnostic(result, 9, @"nested application tables are not supported")[@"Title"]);
+    NSDictionary *lowercase = expectSharedDiagnostic(result, 11, nil);
+    if (![lowercase[@"Message"] containsString:@"case-sensitive"])
+        fail(@"shared table name is case-sensitive", @"a case-sensitive table diagnostic", lowercase);
+    expectSharedEqual(@"shared invalid lines leave one valid declaration", @1, result.settings[@"BindingCount"]);
+    for (NSString *device in @[@"MagicMouseCommands", @"TrackpadCommands"]) {
+        NSDictionary *scope = applicationScope(result.settings, device, @"All Applications");
+        expectSharedEqual(@"device-only and unknown shared gestures are skipped on both devices", @1, @([scope[@"Gestures"] count]));
+        expectSharedEqual(@"invalid shared app gestures and nested table are skipped", @0,
+                          @([applicationScope(result.settings, device, @"Finder")[@"Gestures"] count]));
+    }
+    NSDictionary *mouseTap = expectSharedBinding(result, @"MagicMouseCommands", @"All Applications", @"Three-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36});
+    expectSharedEqual(@"shared haptic option is ignored on mouse", nil, mouseTap[@"HapticFeedback"]);
+    expectSharedBinding(result, @"TrackpadCommands", @"All Applications", @"Three-Finger Tap",
+                        @{@"Enable": @YES, @"KeyCode": @36, @"HapticFeedback": @NO});
+    result = parseResult(@"[SHARED]\nfive-finger-clack = \"return\"");
+    expectSharedEqual(@"unknown shared gesture receives one vocabulary diagnostic", @1, @([result.diagnostics count]));
+    expectSharedDiagnostic(result, 2, @"Shared gestures use up to three fingers.");
+    result = parseResult(@"[SHARED]\nthree-finger-tap = { defer = true }\n"
+                         @"three-finger-click = { action = \"return\", defer = true }");
+    expectSharedEqual(@"shared rejects global options-only and non-tap defer", @2, @([result.diagnostics count]));
+    expectSharedDiagnostic(result, 2, @"a global expanded binding requires an action property");
+    expectSharedDiagnostic(result, 3, @"defer is available only for single-tap gestures");
+    expectSharedEqual(@"malformed shared binding supplies no action", @0, result.settings[@"BindingCount"]);
+}
+
+static void checkSharedCountAndActiveSlugs(void) {
+    NSArray *twoFingerTap = @[@"two-finger-tap"];
+    NSArray *none = @[];
+    NSArray *cases = @[
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[TRACKPAD]\ntwo-finger-tap = \"tab\"", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"", @1, none, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"\n[TRACKPAD]\ntwo-finger-tap = \"off\"", @0, none, none],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-click = \"escape\"\n[TRACKPAD]\nfour-finger-tap = \"tab\"",
+          @3, @[@"two-finger-tap", @"two-finger-click"], @[@"two-finger-tap", @"four-finger-tap"]],
+        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"\n[TRACKPAD.\"Finder\"]\nfn_two-finger-tap = \"off\"", @1, twoFingerTap, none],
+        @[@"[SHARED.\"Finder\"]\nfn_two-finger-tap = \"return\"", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"off\"\n[SHARED.\"Finder\"]\ntwo-finger-tap = { haptic = false }", @0, none, none],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-mouse = false", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[GENERAL]\nenable-trackpad = false", @1, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"escape\"\n[GENERAL]\nenable-trackpad = false", @2, twoFingerTap, twoFingerTap],
+        @[@"[SHARED]\ntwo-finger-tap = \"return\"\n[MOUSE]\ntwo-finger-tap = \"off\"\n[GENERAL]\nenable-trackpad = false", @1, none, twoFingerTap],
+        @[@"[MOUSE]\ntwo-finger-click = \"return\"\n[GENERAL]\nenable-mouse = false", @1, @[@"two-finger-click"], none],
+    ];
+    for (NSArray *test in cases) {
+        ConfigResult *result = parseResult(test[0]);
+        NSString *label = [NSString stringWithFormat:@"shared resolution for %@\n", test[0]];
+        expectSharedEqual([label stringByAppendingString:@"diagnostics"], @0, @([result.diagnostics count]));
+        expectSharedEqual([label stringByAppendingString:@"binding count"], test[1], result.settings[@"BindingCount"]);
+        expectSharedEqual([label stringByAppendingString:@"active mouse slugs"],
+                          [NSSet setWithArray:test[2]], result.settings[@"ActiveMouseSlugs"]);
+        expectSharedEqual([label stringByAppendingString:@"active trackpad slugs"],
+                          [NSSet setWithArray:test[3]], result.settings[@"ActiveTrackpadSlugs"]);
+    }
+}
+
+static void checkSharedTapAndSwipe(void) {
+    ConfigResult *result = parseResult(@"[SHARED]\ntwo-finger-tap = { action = \"return\", defer = true }\n"
+                         @"three-finger-swipe-left = \"tab\"\n[MOUSE]\ntwo-finger-double-tap = \"escape\"\n"
+                         @"three-finger-swipe = \"space\"\n");
+    NSString *global = @"All Applications";
+    expectSharedEqual(@"shared and device tap/swipe families coexist", @0, @([result.diagnostics count]));
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Two-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36, @"Defer": @YES});
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Two-Finger Double-Tap", @{@"Enable": @YES, @"KeyCode": @53});
+    expectSharedBinding(result, @"TrackpadCommands", global, @"Two-Finger Double-Tap", nil);
+    expectSharedBinding(result, @"TrackpadCommands", global, @"Two-Finger Tap", @{@"Enable": @YES, @"KeyCode": @36, @"Defer": @YES});
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Three-Swipe-Left", @{@"Enable": @YES, @"KeyCode": @48});
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Three-Swipe-Any", @{@"Enable": @YES, @"KeyCode": @49});
+    expectSharedBinding(result, @"MagicMouseCommands", global, @"Three-Swipe-Right", nil);
+}
+
+static NSSet *sharedGestureIntersection(void) {
+    NSMutableSet *slugs = [NSMutableSet setWithArray:[[Config mouseGestureSlugs] allKeys]];
+    [slugs intersectSet:[NSSet setWithArray:[[Config trackpadGestureSlugs] allKeys]]];
+    return slugs;
+}
+
+static void checkSharedCatalog(NSString *reference) {
+    NSSet *expected = sharedGestureIntersection();
+    NSString *body = section(reference, @"## Shared gestures\n", @"\n## ");
+    NSMutableArray *names = [NSMutableArray array];
+    NSCharacterSet *cellFormatting = [NSCharacterSet characterSetWithCharactersInString:@" `\t"];
+    for (NSString *line in [body componentsSeparatedByString:@"\n"]) {
+        NSArray *cells = [line componentsSeparatedByString:@"|"];
+        if (![line hasPrefix:@"|"] || [cells count] < 3)
+            continue;
+        NSString *slug = [cells[1] stringByTrimmingCharactersInSet:cellFormatting];
+        if (![slug isEqualToString:@"Write this"] && ![slug hasPrefix:@"---"])
+            [names addObject:slug];
+    }
+    NSSet *listed = [NSSet setWithArray:names];
+    expectSharedEqual(@"shared catalog lists exactly the common canonical slugs", expected, listed);
+    expectSharedEqual(@"shared catalog has no duplicate rows", @([listed count]), @([names count]));
+}
+
+static void checkSharedCatalogBindings(void) {
+    NSSet *slugs = sharedGestureIntersection();
+    NSMutableString *text = [NSMutableString stringWithString:@"[SHARED]\n"];
+    for (NSString *slug in slugs)
+        [text appendFormat:@"%@ = \"return\"\n", slug];
+    ConfigResult *result = parseResult(text);
+    expectSharedEqual(@"shared accepts every common canonical gesture", @0, @([result.diagnostics count]));
+    expectSharedEqual(@"shared catalog bindings count once each", @([slugs count]), result.settings[@"BindingCount"]);
+    for (NSArray *pair in @[@[@"MagicMouseCommands", [Config mouseGestureSlugs]],
+                             @[@"TrackpadCommands", [Config trackpadGestureSlugs]]]) {
+        for (NSString *slug in slugs)
+            for (NSString *gesture in pair[1][slug])
+                expectSharedBinding(result, pair[0], @"All Applications", gesture, @{@"Enable": @YES, @"KeyCode": @36});
+    }
+}
+
+// Row ordering does not change which actions the starter dispatches.
+static NSDictionary *starterBindings(NSDictionary *settings, NSString *device) {
+    NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
+    for (NSDictionary *scope in settings[device]) {
+        for (NSDictionary *binding in scope[@"Gestures"]) {
+            NSMutableDictionary *action = [NSMutableDictionary dictionary];
+            for (NSString *key in binding)
+                if (![key hasPrefix:@"Source"])
+                    action[key] = binding[key];
+            bindings[@[scope[@"Application"], binding[@"Gesture"]]] = action;
+        }
+    }
+    return bindings;
+}
+
+static void checkSharedStarter(NSString *path) {
+    ConfigResult *old = parseResult(
+        @"[GENERAL]\nconfig-version = 3\ndominant-hand = \"right\"\nhaptic-feedback = true\nmenu-bar-icon = \"trickpad\"\n"
+         @"[MOUSE]\nhold-left-tap-right = \"return\"\nhold-right-tap-left = \"escape\"\n"
+         @"two-finger-tap = { action = \"middle-click\", defer = true }\n"
+         @"[TRACKPAD]\nhold-left-tap-right = \"return\"\nhold-right-tap-left = \"escape\"");
+    ConfigResult *starter = [Config resultFromFile:path];
+    expectSharedEqual(@"shared starter loads without diagnostics", @0, @([starter.diagnostics count]));
+    expectSharedEqual(@"former starter loads five active declarations", @5, old.settings[@"BindingCount"]);
+    expectSharedEqual(@"shared starter loads three active declarations", @3, starter.settings[@"BindingCount"]);
+    for (NSString *device in @[@"MagicMouseCommands", @"TrackpadCommands"])
+        expectSharedEqual([@"shared starter preserves all dispatched actions and aliases on " stringByAppendingString:device],
+                          starterBindings(old.settings, device), starterBindings(starter.settings, device));
+}
+
 int main(void) {
     @autoreleasepool {
         NSUInteger CMD = kCGEventFlagMaskCommand | NX_DEVICELCMDKEYMASK;
         NSUInteger SHIFT = kCGEventFlagMaskShift | NX_DEVICELSHIFTKEYMASK;
         NSUInteger CTRL = kCGEventFlagMaskControl | NX_DEVICELCTLKEYMASK;
         NSUInteger FN = kCGEventFlagMaskSecondaryFn;
+
+        checkSharedTablePrecedence();
+        checkSharedAppOptions();
+        checkSharedFunctionLayers();
+        checkSharedInvalidDeclarations();
+        checkSharedCountAndActiveSlugs();
+        checkSharedTapAndSwipe();
+        checkSharedCatalogBindings();
 
         NSArray *tomlProblems = nil;
         NSDictionary *tomlSettings = parseRawTOML(
@@ -1593,6 +1982,7 @@ int main(void) {
         NSString *example = [[[NSProcessInfo processInfo] arguments] count] > 1
             ? [[NSProcessInfo processInfo] arguments][1] : nil;
         if (example != nil) {
+            checkSharedStarter(example);
             NSDictionary *parsed = [Config settingsFromFile:example];
             if (parsed == nil)
                 fail(@"shipped example parses", @"a settings dictionary", @"nil");
@@ -1701,6 +2091,7 @@ int main(void) {
 
         if ([args count] > 3) {
             NSString *reference = [NSString stringWithContentsOfFile:args[3] encoding:NSUTF8StringEncoding error:NULL];
+            checkSharedCatalog(reference);
             expectDeviceSlugs(@"gesture reference mouse section",
                               section(reference, @"## Magic Mouse", @"## Magic Trackpad"),
                               [Config mouseGestureSlugs]);
@@ -2076,6 +2467,13 @@ int main(void) {
             NSString *resolver = section(engine,
                 @"static NSDictionary *bindingForGestureWithMatch",
                 @"static NSDictionary *bindingForGesture(");
+            NSRange exact = [resolver rangeOfString:@"resolvedBindingForGesture(gesture,"];
+            NSRange stop = [resolver rangeOfString:@"if (binding != nil || exactDeclared)"];
+            NSRange family = [resolver rangeOfString:@"resolvedBindingForGesture(family,"];
+            if (exact.location == NSNotFound || stop.location == NSNotFound ||
+                family.location == NSNotFound || !(exact.location < stop.location && stop.location < family.location))
+                fail(@"binding lookup resolves the exact direction before the swipe family",
+                     @"direction lookup, return if declared, family lookup", @"different ordering");
             for (NSString *required in @[@"directionlessGestureName:baseGesture",
                                          @"binding != nil || declared"]) {
                 if ([resolver rangeOfString:required].location == NSNotFound)

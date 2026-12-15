@@ -14,7 +14,7 @@
 @interface ConfigResult : NSObject {
     NSDictionary *_settings;
     NSArray *_diagnostics;
-    NSDictionary *_sourceComments;
+    NSDictionary *_sources;
 }
 
 // The settings dictionary keeps the exact shape the gesture engine consumes.
@@ -25,6 +25,13 @@
 // Severity. A skipped binding also carries Device, Title, and Reason so
 // presentation code does not interpret the message.
 @property(nonatomic, readonly, retain) NSArray *diagnostics;
+
+// Returns the source declaration for one configured engine binding. Table is
+// SHARED, MOUSE, or TRACKPAD; Scope, Slug, Fn, Line, and optional Comment
+// describe the authored binding before expansion to engine gestures.
+- (NSDictionary *)sourceForDevice:(NSString *)device
+                      application:(NSString *)application
+                          gesture:(NSString *)gesture;
 
 // Returns the trailing comment for one configured engine binding.
 - (NSString *)commentForDevice:(NSString *)device
@@ -77,9 +84,10 @@
 // Ambiguous orderings and non-area-click names return nil.
 + (NSString *)canonicalAreaClickSlug:(NSString *)slug inSlugs:(NSDictionary *)slugs;
 
-// Canonicalizes a reordered gesture name from any family to the slug `slugs`
-// documents, trying the area-click rule first and a unique bag-of-words match
-// otherwise. Ambiguous orderings and unknown word sets return nil.
+// Resolves exact and reordered gesture names to the slug `slugs` documents.
+// For reordered names, tries the area-click rule first and a unique
+// bag-of-words match otherwise. Ambiguous orderings and unknown word sets
+// return nil.
 + (NSString *)canonicalSlug:(NSString *)slug inSlugs:(NSDictionary *)slugs;
 
 // Returns the first engine name for the public slug containing raw, so aliases

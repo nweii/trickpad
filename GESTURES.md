@@ -2,7 +2,7 @@
 
 Every name and value form `config.toml` accepts, one line each. The [Trickpad guide](https://thirdwind.fyi/trickpad/docs/) explains how each one behaves and how to choose between them.
 
-Reload Settings reports and skips a name that is not listed here. The words of a gesture name can come in any order, so `swipe-up-three-finger` loads as `three-finger-swipe-up`. Each device has its own table, and a name from one table does nothing on the other.
+Reload Settings reports and skips a name that is not listed here. The words of a gesture name can come in any order, so `swipe-up-three-finger` loads as `three-finger-swipe-up`.
 
 ## Supported finger counts
 
@@ -12,6 +12,30 @@ Reload Settings reports and skips a name that is not listed here. The words of a
 | Magic Trackpad | 2–5 | 3–4 | 3–4 |
 
 Magic Mouse gestures use up to three fingers. Trackpad taps use up to five fingers, while its multi-finger clicks and swipes use up to four. Trackpad area clicks use one finger.
+
+## Shared gestures
+
+`[SHARED]` binds these gestures on both devices. A binding for the same gesture and Fn layer in `[MOUSE]` or `[TRACKPAD]` replaces the shared action and its options on that device. Table order does not matter.
+
+| Write this | Hand motion |
+|---|---|
+| `hold-left-tap-right` | Hold one finger and tap to its right |
+| `hold-right-tap-left` | Hold one finger and tap to its left |
+| `hold-two-tap-left` | Hold two fingers and tap to their left |
+| `hold-two-tap-right` | Hold two fingers and tap to their right |
+| `hold-two-tap-between` | Hold two fingers and tap between them |
+| `two-finger-tap` | Tap with two fingers |
+| `three-finger-tap` | Tap with three fingers |
+| `two-finger-double-tap` | Tap twice with two fingers |
+| `three-finger-double-tap` | Tap twice with three fingers |
+| `three-finger-click` | Physically click with three fingers touching |
+| `three-finger-swipe` | Swipe with three fingers in any direction |
+| `three-finger-swipe-left` | Swipe left with three fingers |
+| `three-finger-swipe-right` | Swipe right with three fingers |
+| `three-finger-swipe-up` | Swipe up with three fingers |
+| `three-finger-swipe-down` | Swipe down with three fingers |
+
+A directional swipe takes precedence over its bare family name within each Fn layer, across all tables. For example, a mouse left swipe uses `three-finger-swipe-left` in `[SHARED]` even when `[MOUSE]` binds `three-finger-swipe`.
 
 ## Magic Mouse
 
@@ -133,7 +157,7 @@ A one-finger physical click in a named region of the trackpad. `trackpad-edge-ge
 | `"say:three fingers"` | Speaks the words and does nothing else |
 | `"menu:History > Back"` | Chooses that command from the menu bar of the app under the pointer |
 | `["cmd+shift+p", "wait:150", "escape"]` | Runs each value in order; `wait:MS` pauses, up to 3000 ms per sequence |
-| `"off"` | In an application table, turns off the global binding for that gesture |
+| `"off"` | Disables the gesture in this table's scope. A more specific table can give it an action |
 
 ### Keystrokes
 
@@ -175,9 +199,9 @@ Write a binding as an inline table when it needs options, such as `three-finger-
 
 | Option | Meaning |
 |---|---|
-| `action` | The value to send. An application table may omit it to inherit the global action |
+| `action` | The value to send. An application table may omit it to inherit the next applicable action, including `"off"` |
 | `defer = true` | A single tap waits through the double-click interval so a double tap can replace it |
-| `haptic` | `true` or `false`; overrides `haptic-feedback` for one trackpad binding |
+| `haptic` | Overrides `haptic-feedback` for one binding. Accepts `true` or `false` in trackpad and shared tables and affects only the trackpad |
 | `sound` | Plays a system sound when the gesture fires, alongside the action |
 | `say` | Speaks words when the gesture fires, alongside the action |
 
@@ -185,8 +209,11 @@ Write a binding as an inline table when it needs options, such as `three-finger-
 
 | Write this | Meaning |
 |---|---|
-| `[MOUSE."Safari"]` or `[TRACKPAD."com.apple.Safari"]` | Bindings below apply only in that app, named by display name or bundle identifier |
-| `inherit = false` | In an application table, ignores every global binding for that device |
+| `[SHARED."Safari"]` | Binds both devices in Safari, overriding global bindings on either device |
+| `[MOUSE."Safari"]` or `[TRACKPAD."Safari"]` | Overrides shared app bindings for one device in Safari |
+| `inherit = false` | Blocks fallback to global bindings in this app. In a shared app table it applies to both devices unless a device app table sets `inherit` explicitly |
+
+Use the same selector in shared and device app tables. A display name such as `Safari` and a bundle identifier such as `com.apple.Safari` are separate scopes.
 
 ## Fn layer
 
