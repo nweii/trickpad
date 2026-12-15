@@ -160,12 +160,13 @@ An expanded binding is a TOML inline table such as `gesture = { action = "escape
 
 Whether updates install on their own is the one setting this file does not own. Sparkle keeps it in the bundle's user defaults, the permission request it raises on second launch writes there, and its documentation asks for no second copy. A TOML key would be a second source of truth for one fact. The menu row reads that state back rather than tracking it, which is also why the row exists: the permission request is asked once and never again, so without the row the answer given there could never be revisited.
 
-Four value forms:
+Bindings can take several forms.
 
 - A keystroke: any modifiers plus one key. Separators may be `+`, `-`, or a space, and modifier symbols may run together with no separator at all.
 - A built-in action. `actionNames` maps each slug to the exact string `dispatchCommand` in `Gesture.m` compares against.
 - A custom URL prefixed with `url:`. The parser validates its scheme, whitespace, and percent escapes while preserving the payload's case. `NSWorkspace` resolves the installed handler when the gesture fires.
 - An executable path prefixed with `script:`. Reload expands `~`, requires an absolute regular executable file, and records the resolved path. `ScriptRunner` launches it directly through its shebang, uses its parent folder as the working directory, discards output, retains it through asynchronous termination, and logs launch failures or nonzero exits. There is no shell parsing, argument syntax, substitution, or interactive shell environment.
+- Spoken words prefixed with `say:`. The parser stores the words in `SpeakText` and sets `Command` to the fixed name `Speech` so the words themselves cannot match a built-in action.
 
 A **substitution** is a named expression in a URL binding that resolves when its gesture fires. Use this term in code and documentation; avoid snippet, variable, and token. The supported forms are `{{clipboard}}`, `{{clipboard|urlencode}}`, and `{{datetime:FORMAT}}`. URL encoding treats the clipboard as one component. Date formats use `NSDateFormatter`, the POSIX locale, and the Mac's local time zone.
 
@@ -175,7 +176,7 @@ Use **URL binding** for the configuration capability. An **app deep link** is a 
 
 Unknown schema keys are skipped and reported after TOML parsing succeeds.
 
-A `<count>-finger-double-tap` slug has no recognizer. The single tap's recognizer runs twice, and `dispatchCommand` opens one pending window per gesture through `MGDeferredGestureDispatcher`: a repeat inside `[NSEvent doubleClickInterval]` drops any pending single action and dispatches the double-tap binding instead. `Config doubleTapGestureName:` is the one map from a tap to its double, and the sequence dispatchers treat a tap whose only binding is its double tap as bound. A double tap bound alone delays nothing, since the window carries no pending action. A single tap that must coexist with its own double tap needs `defer = true`, the same option that already lets it coexist with a double tap macOS claims. Triple taps do not exist.
+A `<count>-finger-double-tap` slug has no recognizer. The single tap's recognizer runs twice, and `dispatchCommand` opens one pending window per gesture through `MGDeferredGestureDispatcher`: a repeat inside `[NSEvent doubleClickInterval]` drops any pending single action and dispatches the double-tap binding instead. `Config doubleTapGestureName:` is the one map from a tap to its double, and the sequence dispatchers treat a tap whose only binding is its double tap as bound. A double tap bound alone delays nothing, since the window carries no pending action. A single tap that must coexist with its own double tap needs `defer = true`, the same option that already lets it coexist with a double tap macOS claims. Applying settings, turning Trickpad off, or rebuilding the device list closes all tap windows and discards their pending actions. Triple taps do not exist.
 
 `mouseGestureSlugs` and `trackpadGestureSlugs` hold the gesture vocabulary. A shared spelling must resolve to the same canonical slug in both catalogs. Each device expands the winning declaration into its own engine names, including near and far tap variants. `BindingCount` counts each active source declaration once. System gesture conflicts identify the physical device.
 

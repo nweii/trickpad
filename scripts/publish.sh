@@ -127,53 +127,19 @@ if [[ -n "$REQUESTED_VERSION" && "$REQUESTED_VERSION" != "$VERSION" ]]; then
   exit 1
 fi
 
-typeset -a REFERENCED_NAMES REFERENCED_LENGTHS REFERENCED_PATHS
-while IFS=$'\t' read -r referenced_url referenced_length; do
-  [[ -n "$referenced_url" ]] || continue
-  [[ "$referenced_url" == "$PUBLIC_BASE/"* ]] || {
-    echo "The appcast references a file outside the fixed Trickpad feed: $referenced_url" >&2
-    exit 1
-  }
-  referenced_name="${referenced_url##*/}"
-  [[ -n "$referenced_name" && "$referenced_name" != *'?'* && "$referenced_name" != *'#'* ]] || {
-    echo "The appcast has an unsupported update URL: $referenced_url" >&2
-    exit 1
-  }
-  [[ "$referenced_url" == "$PUBLIC_BASE/$referenced_name" ]] || {
-    echo "The appcast nests an update below the fixed feed directory: $referenced_url" >&2
-    exit 1
-  }
-  referenced_path="$UPDATES_DIR/$referenced_name"
-  [[ -f "$referenced_path" ]] || {
-    echo "The appcast names $referenced_name, which is missing from $UPDATES_DIR." >&2
-    exit 1
-  }
-  actual_length="$(stat -f %z "$referenced_path")"
-  [[ "$actual_length" == "$referenced_length" ]] || {
-    echo "$referenced_name is $actual_length bytes, but the appcast declares $referenced_length." >&2
-    exit 1
-  }
-  REFERENCED_NAMES+=("$referenced_name")
+# Both R2 and the public host resolve the encoded URL segment to the same key.
+manifest="$(python3 "$ROOT/scripts/appcast-files.py" --manifest "$APPCAST" "$PUBLIC_BASE")"
+typeset -a REFERENCED_URL_NAMES REFERENCED_LENGTHS REFERENCED_PATHS
+while IFS= read -r -d '' url_name && IFS= read -r -d '' file_path && IFS= read -r -d '' referenced_length; do
+  REFERENCED_URL_NAMES+=("$url_name")
   REFERENCED_LENGTHS+=("$referenced_length")
-  REFERENCED_PATHS+=("$referenced_path")
-done < <(perl -0777 -ne '
-  while (/<[^>]+\burl="[^"]+"[^>]*>/g) {
-    $tag = $&;
-    next unless $tag =~ /\blength="([0-9]+)"/;
-    $length = $1;
-    next unless $tag =~ /\burl="([^"]+)"/;
-    print "$1\t$length\n";
-  }
-' "$APPCAST")
-
-(( ${#REFERENCED_NAMES[@]} > 0 )) || {
-  echo "The appcast names no update archives or deltas." >&2
-  exit 1
-}
+  REFERENCED_PATHS+=("$file_path")
+done <<< "$manifest"
 
 request() {
+  # curl would otherwise expand brackets and braces in --upload-file paths.
   printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" |
-    "$CURL_BIN" --config - --silent --show-error \
+    "$CURL_BIN" --config - --silent --show-error --globoff \
       --aws-sigv4 "aws:amz:auto:s3" \
       "$@"
 }
@@ -208,7 +174,7 @@ public_download() {
   local name="$1"
   local destination="$2"
   local headers="$3"
-  "$CURL_BIN" --silent --show-error --dump-header "$headers" \
+  "$CURL_BIN" --silent --show-error --globoff --dump-header "$headers" \
     --output "$destination" --write-out '%{http_code}' "$PUBLIC_BASE/$name"
 }
 
@@ -261,12 +227,13 @@ echo "Feed: $PUBLIC_BASE/appcast.xml"
 echo "R2: $BUCKET/$OBJECT_PREFIX/"
 echo
 echo "Archives and deltas, uploaded before the appcast:"
-for index in {1..${#REFERENCED_NAMES[@]}}; do
-  name="$REFERENCED_NAMES[$index]"
+for index in {1..${#REFERENCED_URL_NAMES[@]}}; do
+  url_name="$REFERENCED_URL_NAMES[$index]"
   file_path="$REFERENCED_PATHS[$index]"
+  name="${file_path:t}"
   length="$REFERENCED_LENGTHS[$index]"
   headers="$(mktemp)"
-  http_code="$(s3_head "$name" "$headers")"
+  http_code="$(s3_head "$url_name" "$headers")"
   case "$http_code" in
     404)
       archive_action=upload
@@ -276,7 +243,7 @@ for index in {1..${#REFERENCED_NAMES[@]}}; do
     200)
       archive_action=skip
       remote_copy="$(mktemp)"
-      get_code="$(s3_download "$name" "$remote_copy")"
+      get_code="$(s3_download "$url_name" "$remote_copy")"
       [[ "$get_code" == 200 ]] || {
         echo "R2 returned HTTP $get_code while reading $name." >&2
         exit 1
@@ -303,7 +270,7 @@ for index in {1..${#REFERENCED_NAMES[@]}}; do
 
   public_copy="$(mktemp)"
   public_file_headers="$(mktemp)"
-  public_file_code="$(public_download "$name" "$public_copy" "$public_file_headers")"
+  public_file_code="$(public_download "$url_name" "$public_copy" "$public_file_headers")"
   case "$public_file_code" in
     200)
       cmp -s "$file_path" "$public_copy" || {
@@ -402,16 +369,16 @@ upload_file() {
   }
 }
 
-for index in {1..${#REFERENCED_NAMES[@]}}; do
-  name="$REFERENCED_NAMES[$index]"
+for index in {1..${#REFERENCED_URL_NAMES[@]}}; do
+  url_name="$REFERENCED_URL_NAMES[$index]"
   file_path="$REFERENCED_PATHS[$index]"
   if [[ "$ARCHIVE_ACTIONS[$index]" == upload ]]; then
-    echo "Uploading $name"
-    upload_file "$name" "$file_path" "$ARCHIVE_CACHE_CONTROL" application/octet-stream
+    echo "Uploading ${file_path:t}"
+    upload_file "$url_name" "$file_path" "$ARCHIVE_CACHE_CONTROL" application/octet-stream
   fi
-  verify_copy "$name" "$file_path" "$ARCHIVE_CACHE_CONTROL" s3 1
-  verify_copy "$name" "$file_path" "$ARCHIVE_CACHE_CONTROL" public 16
-  echo "Verified $PUBLIC_BASE/$name"
+  verify_copy "$url_name" "$file_path" "$ARCHIVE_CACHE_CONTROL" s3 1
+  verify_copy "$url_name" "$file_path" "$ARCHIVE_CACHE_CONTROL" public 16
+  echo "Verified $PUBLIC_BASE/$url_name"
 done
 
 if [[ "$APPCAST_ACTION" == upload ]]; then
@@ -421,8 +388,8 @@ fi
 verify_copy appcast.xml "$APPCAST" "$APPCAST_CACHE_CONTROL" s3 1
 verify_copy appcast.xml "$APPCAST" "$APPCAST_CACHE_CONTROL" public 46
 
-for index in {1..${#REFERENCED_NAMES[@]}}; do
-  verify_copy "$REFERENCED_NAMES[$index]" "$REFERENCED_PATHS[$index]" \
+for index in {1..${#REFERENCED_URL_NAMES[@]}}; do
+  verify_copy "$REFERENCED_URL_NAMES[$index]" "$REFERENCED_PATHS[$index]" \
     "$ARCHIVE_CACHE_CONTROL" public 1
 done
 

@@ -7,6 +7,10 @@ ROOT="${0:A:h:h}"
 CURL_BIN="${TRICKPAD_STOREFRONT_CURL:-curl}"
 ENVIRONMENT_CONFIG="$ROOT/.1password-environment"
 API="https://api.polar.sh"
+# Polar serves its Current API version to requests that name none, and the
+# default moves every quarter. Pinning keeps the upload contract fixed until
+# this script is checked against a newer version.
+POLAR_VERSION="2026-10"
 DMG_MIME="application/x-apple-diskimage"
 PUBLISH=0
 ASSUME_YES=0
@@ -100,7 +104,8 @@ api() {
   local method="$1" endpoint="$2" body="${3:-}"
   local -a args
   args=(-sS --fail-with-body -X "$method" "$API$endpoint" \
-        -H "Authorization: Bearer $POLAR_ACCESS_TOKEN")
+        -H "Authorization: Bearer $POLAR_ACCESS_TOKEN" \
+        -H "Polar-Version: $POLAR_VERSION")
   [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" -d "$body")
   "$CURL_BIN" "${args[@]}"
 }
@@ -224,7 +229,8 @@ FINAL_SIZE=$(api GET "/v1/files/?ids=$FILE_ID" | json 'd=json.load(sys.stdin); p
 print -r -- "$CURRENT_FILES" | json 'd=json.load(sys.stdin); [print(i) for i in d]' | while IFS= read -r old_id; do
   [[ "$old_id" == "$FILE_ID" ]] && continue
   STATUS=$("$CURL_BIN" -sS -o /dev/null -w "%{http_code}" -X DELETE \
-    -H "Authorization: Bearer $POLAR_ACCESS_TOKEN" "$API/v1/files/$old_id")
+    -H "Authorization: Bearer $POLAR_ACCESS_TOKEN" -H "Polar-Version: $POLAR_VERSION" \
+    "$API/v1/files/$old_id")
   echo "  removed replaced file $old_id ($STATUS)"
 done
 
