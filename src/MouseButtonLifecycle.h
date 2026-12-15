@@ -17,6 +17,8 @@ typedef struct {
     BOOL held;
     MGMouseButtonDevice device;
     NSInteger buttonNumber;
+    BOOL hasPhysicalEventNumber;
+    int64_t physicalEventNumber;
     int contactCount;
     int contactIDs[16];
     double contactXs[16];
@@ -36,12 +38,19 @@ MGMouseButtonDevice MGMouseButtonDeviceFromEngineDevice(int engineDevice);
 // or -1 when the command is not one of mouse-3 through mouse-32.
 NSInteger MGMouseButtonNumberForCommand(NSString *command);
 
-// Claims a physical click and reports whether its mouse-down becomes a held
-// numbered-button down. Other actions leave the lifecycle unchanged.
+// Claims a held numbered-button press. A physical click supplies its event
+// number, copied for matching mouse-up; a gesture press supplies NULL. Other
+// actions leave the lifecycle unchanged.
 BOOL MGMouseButtonLifecycleShouldRewriteMouseDown(
     MGMouseButtonLifecycle *lifecycle,
     MGMouseButtonDevice device,
-    NSString *command);
+    NSString *command,
+    const int64_t *physicalEventNumber);
+
+// Reports whether this mouse-up pairs with the held physical mouse-down.
+BOOL MGMouseButtonLifecycleOwnsPhysicalMouseUp(
+    const MGMouseButtonLifecycle *lifecycle,
+    int64_t physicalEventNumber);
 
 // Reports whether a physical click still owes its configured action on
 // mouse-up. A click that held a numbered button has already acted.
@@ -70,6 +79,7 @@ MGMouseButtonDevice MGMouseButtonLifecycleHoldingDevice(
 NSInteger MGMouseButtonLifecycleHoldingButtonNumber(
     const MGMouseButtonLifecycle *lifecycle);
 
-// Ends the press and returns YES exactly once, telling the caller it owes the
-// matching numbered-button up.
-BOOL MGMouseButtonLifecycleEnd(MGMouseButtonLifecycle *lifecycle);
+// Ends a press owned by this device and returns YES exactly once, telling the
+// caller it owes the matching numbered-button up. Other devices leave it intact.
+BOOL MGMouseButtonLifecycleEnd(MGMouseButtonLifecycle *lifecycle,
+                               MGMouseButtonDevice owner);

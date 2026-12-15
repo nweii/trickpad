@@ -14,12 +14,13 @@ static void require(BOOL condition, NSString *message) {
     }
 }
 
-static void requireRelease(MGMouseButtonLifecycle *lifecycle, NSString *path) {
-    require(MGMouseButtonLifecycleEnd(lifecycle),
+static void requireRelease(MGMouseButtonLifecycle *lifecycle, MGMouseButtonDevice owner,
+                           NSString *path) {
+    require(MGMouseButtonLifecycleEnd(lifecycle, owner),
             [NSString stringWithFormat:@"%@ did not release the held button", path]);
     require(!MGMouseButtonLifecycleIsHeld(lifecycle),
             [NSString stringWithFormat:@"%@ left the button held", path]);
-    require(!MGMouseButtonLifecycleEnd(lifecycle),
+    require(!MGMouseButtonLifecycleEnd(lifecycle, owner),
             [NSString stringWithFormat:@"%@ released the button twice", path]);
 }
 
@@ -27,6 +28,7 @@ int main(void) {
     @autoreleasepool {
         MGMouseButtonLifecycle lifecycle;
         MGMouseButtonLifecycleInitialize(&lifecycle);
+        int64_t clickNumber = 17;
         MGMouseButtonDevice trackpad =
             MGMouseButtonDeviceFromEngineDevice(TRACKPAD);
         MGMouseButtonDevice magicMouse =
@@ -55,14 +57,14 @@ int main(void) {
         // The escaped regression: with no held press, a trackpad physical click
         // bound to another action must dispatch on mouse-up.
         require(!MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, trackpad, @"Mission Control"),
+                    &lifecycle, trackpad, @"Mission Control", &clickNumber),
                 @"a non-middle trackpad click rewrote its mouse-down");
         require(MGMouseButtonLifecycleShouldDispatchOnMouseUp(
                     &lifecycle, trackpad),
                 @"a non-middle trackpad click did not dispatch on mouse-up");
 
         require(MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, trackpad, @"Middle Click"),
+                    &lifecycle, trackpad, @"Middle Click", &clickNumber),
                 @"a trackpad middle click did not produce its one down");
         require(!MGMouseButtonLifecycleShouldDispatchOnMouseUp(
                     &lifecycle, trackpad),
@@ -90,9 +92,9 @@ int main(void) {
                     fabs(delta.y) < 0.001,
                 @"accumulated contact movement did not cross the drag threshold");
 
-        requireRelease(&lifecycle, @"the slow drag calibration");
+        requireRelease(&lifecycle, trackpad, @"the slow drag calibration");
         require(MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, trackpad, @"Middle Click"),
+                    &lifecycle, trackpad, @"Middle Click", &clickNumber),
                 @"a slow-speed calibration press did not begin");
         require(!MGMouseButtonLifecycleTrackpadDragDelta(
                     &lifecycle, firstIDs, firstXs, firstYs, 3, 1.0, &delta),
@@ -102,9 +104,9 @@ int main(void) {
                     &lifecycle, firstIDs, speedXs, firstYs, 3,
                     2.0, &delta) && delta.x >= 1.8 && delta.x < 1.9,
                 @"a slow contact movement did not stay near the low-speed gain");
-        requireRelease(&lifecycle, @"the slow-speed calibration");
+        requireRelease(&lifecycle, trackpad, @"the slow-speed calibration");
         require(MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, trackpad, @"Middle Click"),
+                    &lifecycle, trackpad, @"Middle Click", &clickNumber),
                 @"a fast calibration press did not begin");
         require(!MGMouseButtonLifecycleTrackpadDragDelta(
                     &lifecycle, firstIDs, firstXs, firstYs, 3, 3.0, &delta),
@@ -114,30 +116,37 @@ int main(void) {
                     3.0001, &delta) && delta.x >= 4.0 && delta.x < 4.2,
                 @"a fast contact sweep did not approach the high-speed gain");
         require(!MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, magicMouse, @"Middle Click"),
+                    &lifecycle, magicMouse, @"Middle Click", &clickNumber),
                 @"a second device claimed an already-held button");
         require(MGMouseButtonLifecycleHoldingDevice(&lifecycle) == trackpad,
                 @"a second claim replaced the holding device");
-        requireRelease(&lifecycle, @"the click release");
+        require(!MGMouseButtonLifecycleEnd(&lifecycle, magicMouse) &&
+                    !MGMouseButtonLifecycleEnd(&lifecycle, MGMouseButtonDeviceInvalid),
+                @"a foreign device released the trackpad button");
+        require(MGMouseButtonLifecycleOwnsPhysicalMouseUp(&lifecycle, clickNumber) &&
+                    !MGMouseButtonLifecycleOwnsPhysicalMouseUp(&lifecycle, clickNumber + 1),
+                @"the held trackpad button did not match its physical down");
+        requireRelease(&lifecycle, trackpad, @"the click release");
 
         require(MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, magicMouse, @"Mouse Button 32"),
+                    &lifecycle, magicMouse, @"Mouse Button 32", &clickNumber),
                 @"a numbered mouse-button action did not begin a held press");
         require(MGMouseButtonLifecycleHoldingButtonNumber(&lifecycle) == 31,
                 @"a held press did not retain its Quartz button number");
-        requireRelease(&lifecycle, @"the numbered click release");
+        requireRelease(&lifecycle, magicMouse, @"the numbered click release");
 
-        for (NSString *path in @[@"reload", @"wake", @"trackpad off",
-                                  @"Magic Mouse off", @"interrupted release",
-                                  @"a new mouse-down"]) {
-            require(MGMouseButtonLifecycleShouldRewriteMouseDown(
-                        &lifecycle, magicMouse, @"Middle Click"),
-                    [NSString stringWithFormat:@"%@ could not begin a press", path]);
-            requireRelease(&lifecycle, path);
-        }
+        require(MGMouseButtonLifecycleShouldRewriteMouseDown(
+                    &lifecycle, magicMouse, @"Middle Click", NULL),
+                @"a button bound to a touch gesture did not begin a press");
+        require(!MGMouseButtonLifecycleOwnsPhysicalMouseUp(&lifecycle, 0) &&
+                    !MGMouseButtonLifecycleOwnsPhysicalMouseUp(&lifecycle, clickNumber),
+                @"a physical up matched a press started by a touch gesture");
+        require(!MGMouseButtonLifecycleEnd(&lifecycle, trackpad),
+                @"the trackpad released the mouse gesture's button");
+        requireRelease(&lifecycle, magicMouse, @"the mouse gesture release");
 
         require(!MGMouseButtonLifecycleShouldRewriteMouseDown(
-                    &lifecycle, MGMouseButtonDeviceInvalid, @"Middle Click"),
+                    &lifecycle, MGMouseButtonDeviceInvalid, @"Middle Click", &clickNumber),
                 @"an invalid device claimed a press");
 
         if (failures == 0) {

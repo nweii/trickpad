@@ -19,6 +19,8 @@ void MGMouseButtonLifecycleInitialize(MGMouseButtonLifecycle *lifecycle) {
     lifecycle->held = NO;
     lifecycle->device = MGMouseButtonDeviceInvalid;
     lifecycle->buttonNumber = -1;
+    lifecycle->hasPhysicalEventNumber = NO;
+    lifecycle->physicalEventNumber = 0;
     lifecycle->contactCount = 0;
     lifecycle->accumulatedDragX = 0;
     lifecycle->accumulatedDragY = 0;
@@ -51,7 +53,8 @@ NSInteger MGMouseButtonNumberForCommand(NSString *command) {
 BOOL MGMouseButtonLifecycleShouldRewriteMouseDown(
     MGMouseButtonLifecycle *lifecycle,
     MGMouseButtonDevice device,
-    NSString *command) {
+    NSString *command,
+    const int64_t *physicalEventNumber) {
     NSInteger buttonNumber = MGMouseButtonNumberForCommand(command);
     if (buttonNumber < 0 || lifecycle->held ||
         device == MGMouseButtonDeviceInvalid)
@@ -59,7 +62,16 @@ BOOL MGMouseButtonLifecycleShouldRewriteMouseDown(
     lifecycle->held = YES;
     lifecycle->device = device;
     lifecycle->buttonNumber = buttonNumber;
+    lifecycle->hasPhysicalEventNumber = physicalEventNumber != NULL;
+    lifecycle->physicalEventNumber = physicalEventNumber != NULL ? *physicalEventNumber : 0;
     return YES;
+}
+
+BOOL MGMouseButtonLifecycleOwnsPhysicalMouseUp(
+    const MGMouseButtonLifecycle *lifecycle,
+    int64_t physicalEventNumber) {
+    return lifecycle->held && lifecycle->hasPhysicalEventNumber &&
+        lifecycle->physicalEventNumber == physicalEventNumber;
 }
 
 BOOL MGMouseButtonLifecycleShouldDispatchOnMouseUp(
@@ -154,8 +166,10 @@ NSInteger MGMouseButtonLifecycleHoldingButtonNumber(
     return lifecycle->held ? lifecycle->buttonNumber : -1;
 }
 
-BOOL MGMouseButtonLifecycleEnd(MGMouseButtonLifecycle *lifecycle) {
-    BOOL held = lifecycle->held;
+BOOL MGMouseButtonLifecycleEnd(MGMouseButtonLifecycle *lifecycle,
+                               MGMouseButtonDevice owner) {
+    if (!lifecycle->held || lifecycle->device != owner)
+        return NO;
     MGMouseButtonLifecycleInitialize(lifecycle);
-    return held;
+    return YES;
 }
