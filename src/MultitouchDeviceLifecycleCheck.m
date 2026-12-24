@@ -21,6 +21,8 @@ typedef struct {
     uint64_t identifier;
     int familyID;
     bool running;
+    int width, height;
+    OSStatus sizeStatus;
 } FakeDevice;
 
 typedef struct {
@@ -74,6 +76,14 @@ static uint64_t fakeDeviceID(void *context, MGMultitouchDeviceRef device) {
     return ((FakeDevice *)device)->identifier;
 }
 
+static OSStatus fakeSurfaceDimensions(void *context, MGMultitouchDeviceRef device,
+                                      int *width, int *height) {
+    FakeDevice *fake = (FakeDevice *)device;
+    *width = fake->width;
+    *height = fake->height;
+    return fake->sizeStatus;
+}
+
 static bool fakeIsRunning(void *context, MGMultitouchDeviceRef device) {
     return ((FakeDevice *)device)->running;
 }
@@ -114,6 +124,7 @@ static MGMultitouchFrameworkFunctions fakeFunctions(void) {
         fakeCreateDeviceList,
         fakeFamilyID,
         fakeDeviceID,
+        fakeSurfaceDimensions,
         fakeIsRunning,
         fakeRegisterCallback,
         fakeUnregisterCallback,
@@ -198,6 +209,42 @@ static void checkRegistrationAndRebuild(void) {
     [lifecycle release];
 }
 
+static void checkTrackpadSizes(void) {
+    FakeDevice builtin = {1, 137, false, 11960, 7200};
+    FakeDevice external = {2, 129, false, 15600, 11040};
+    FakeDevice mouse = {3, 112, false, 12000, 8000};
+    FakeDevice unsupported = {4, 2, false, 30164, 19810};
+    FakeDevice replacement = {1, 137, false, 11960, 7200, -1};
+    FakeDevice *initial[] = {&builtin, &external, &mouse, &unsupported};
+    FakeDevice *next[] = {&replacement};
+    FakeFramework framework = {
+        .generations = {initial, next},
+        .generationCounts = {4, 1},
+        .generationCount = 2,
+    };
+    MGMultitouchDeviceLifecycle *lifecycle = createLifecycle(&framework);
+    [lifecycle start];
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&builtin],
+                        NSMakeSize(119.6, 72)), @"built-in frame uses its own size in millimeters");
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&external],
+                        NSMakeSize(156, 110.4)), @"external frame uses its own size in millimeters");
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&mouse],
+                        NSZeroSize), @"mouse has no trackpad size");
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&unsupported],
+                        NSZeroSize), @"family 2 has no trackpad size");
+
+    builtin.running = false;
+    expect([lifecycle replaceDeviceWithIDForTesting:1], @"replace a disconnected trackpad");
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&builtin],
+                        NSZeroSize), @"replacement drops the old pointer's size");
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&replacement],
+                        NSZeroSize), @"failed surface query ignores both outputs");
+    [lifecycle rebuild];
+    expect(NSEqualSizes([lifecycle trackpadSizeInMillimetersForDevice:(MGMultitouchDeviceRef)&external],
+                        NSZeroSize), @"rebuild drops stale trackpad sizes");
+    [lifecycle release];
+}
+
 static void checkSameIDReplacement(void) {
     FakeDevice oldMouse = {42, 112, false};
     FakeDevice newMouse = {42, 112, false};
@@ -233,6 +280,7 @@ int main(void) {
     @autoreleasepool {
         checkRegistrationAndRebuild();
         checkSameIDReplacement();
+        checkTrackpadSizes();
         NSLog(@"multitouch device lifecycle: all checks passed");
     }
     return 0;
