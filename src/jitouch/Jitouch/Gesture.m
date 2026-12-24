@@ -36,6 +36,7 @@
 #import "MouseButtonLifecycle.h"
 #import "MouseClickInteraction.h"
 #import "MouseContactFilter.h"
+#import "MouseTwoFingerSwipe.h"
 #import "MultitouchDeviceLifecycle.h"
 #import "ContactOnsetTracker.h"
 #import "InputModifierState.h"
@@ -3887,90 +3888,38 @@ static void gestureMagicMouseOneFingerSwipe(const Finger *data, int nFingers, do
 }
 
 static void gestureMagicMouseTwoFingerSwipe(const Finger *data, int nFingers, double timestamp, int thumbPresent) {
-    static int tracking = 0;
-    static int fingerIds[2];
-    static double startTime = -1;
-    static float startx[2];
-    static float starty[2];
-    static int triggered = 0;
-    Finger fingers[2];
-    int count = 0;
+    static MGMouseTwoFingerSwipe swipe;
 
-    NSString *leftCommand = commandForGesture(@"Two-Swipe-Left", MAGICMOUSE);
-    NSString *rightCommand = commandForGesture(@"Two-Swipe-Right", MAGICMOUSE);
-    BOOL hasBinding = leftCommand != nil || rightCommand != nil;
-    if (!hasBinding && !MGTraceAuditsGestureCatalog()) {
-        tracking = 0;
-        startTime = -1;
-        triggered = 0;
-        return;
-    }
-
-    if (nFingers - (thumbPresent ? 1 : 0) != 2) {
-        tracking = 0;
-        startTime = -1;
-        triggered = 0;
+    BOOL twoContacts = nFingers - (thumbPresent ? 1 : 0) == 2;
+    BOOL hasBinding = twoContacts && hasSwipeBindingForCount(@"Two", MAGICMOUSE);
+    if (!twoContacts || (!hasBinding && !MGTraceAuditsGestureCatalog())) {
+        MGMouseTwoFingerSwipeReset(&swipe);
         return;
     }
 
     if (hasBinding) disableHorizontalScroll = 1;
 
+    MGMouseSwipeContact contacts[2];
+    int count = 0;
     for (int i = 0; i < nFingers && count < 2; i++) {
         if (thumbPresent && i == thumbPresent - 1)
             continue;
-        fingers[count++] = data[i];
+        contacts[count++] = (MGMouseSwipeContact){data[i].identifier, data[i].px, data[i].py};
     }
 
-    if (count != 2) {
-        tracking = 0;
-        startTime = -1;
-        triggered = 0;
-        return;
+    NSString *gesture = nil;
+    switch (MGMouseTwoFingerSwipeUpdate(&swipe, contacts, timestamp)) {
+        case MGMouseSwipeNone: return;
+        case MGMouseSwipeLeft: gesture = @"Two-Swipe-Left"; break;
+        case MGMouseSwipeRight: gesture = @"Two-Swipe-Right"; break;
+        case MGMouseSwipeUp: gesture = @"Two-Swipe-Up"; break;
+        case MGMouseSwipeDown: gesture = @"Two-Swipe-Down"; break;
     }
-
-    if (!tracking) {
-        tracking = 1;
-        startTime = timestamp;
-        for (int i = 0; i < 2; i++) {
-            fingerIds[i] = fingers[i].identifier;
-            startx[i] = fingers[i].px;
-            starty[i] = fingers[i].py;
-        }
-        return;
-    }
-
-    float dx[2] = {0, 0};
-    float dy[2] = {0, 0};
-    for (int i = 0; i < 2; i++) {
-        int matched = 0;
-        for (int j = 0; j < 2; j++) {
-            if (fingers[j].identifier == fingerIds[i]) {
-                dx[i] = fingers[j].px - startx[i];
-                dy[i] = fingers[j].py - starty[i];
-                matched = 1;
-                break;
-            }
-        }
-        if (!matched) {
-            tracking = 0;
-            triggered = 0;
-            return;
-        }
-    }
-
-    if (timestamp - startTime > 0.60 || fabs(dy[0]) > 0.08 || fabs(dy[1]) > 0.08) {
-        tracking = 0;
-        triggered = 0;
-        return;
-    }
-
-    if (!triggered && dx[0] <= -0.08 && dx[1] <= -0.08 && dx[0] + dx[1] <= -0.22) {
-        dispatchExclusiveCommand(@"Two-Swipe-Left", MAGICMOUSE, kGestureOwnerTwoFingerSwipe);
-        triggered = 1;
-    } else if (!triggered && dx[0] >= 0.08 && dx[1] >= 0.08 && dx[0] + dx[1] >= 0.22) {
-        dispatchExclusiveCommand(@"Two-Swipe-Right", MAGICMOUSE, kGestureOwnerTwoFingerSwipe);
-        triggered = 1;
-    }
+    // A direction with no binding must not use up the stroke. A hand that drifts
+    // up before swiping left still gets its left swipe.
+    if (!dispatchExclusiveCommand(gesture, MAGICMOUSE, kGestureOwnerTwoFingerSwipe) &&
+        !MGTraceAuditsGestureCatalog())
+        MGMouseTwoFingerSwipeReset(&swipe);
 }
 
 static void gestureMagicMouseTwoFingerTap(Finger *data, int nFingers, double timestamp, int thumbPresent) {

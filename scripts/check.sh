@@ -121,13 +121,14 @@ run_compiled_check deferred-tap-cancellation run_without_arguments -fblocks "${O
   "$ROOT/src/DeferredGestureDispatcher.m" "$ROOT/src/SequenceDispatcher.m" "$ROOT/src/MenuCommandRunner.m" \
   "$ROOT/src"/{BindingFeedback,ContactTapRecognizer,ContactOnsetTracker,GestureFeedback,GestureSequence}.m \
   "$ROOT/src"/{HeldKeystrokeLifecycle,HeldModifierLifecycle,InputModifierState,KeyEventSequence}.m \
-  "$ROOT/src"/{MouseButtonEventReplacement,MouseButtonLifecycle,MouseClickInteraction,MouseContactFilter}.m \
+  "$ROOT/src"/{MouseButtonEventReplacement,MouseButtonLifecycle,MouseClickInteraction,MouseContactFilter,MouseTwoFingerSwipe}.m \
   "$ROOT/src"/{TraceRecorder,TrackpadInteraction}.m \
   "$ROOT/src/jitouch/Jitouch"/{KeyUtility,CursorView,SizeHistory,MultitouchDeviceLifecycle}.m \
   "$ROOT/src/Config.m" "$ROOT/src/ApplicationScopeCache.m" "$ROOT/src/MenuPath.m" \
   "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
 run_compiled_check sequence-dispatcher run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/SequenceDispatcher.m" "$ROOT/src/SequenceDispatcherCheck.m"
 run_compiled_check contact-tap run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ContactTapRecognizer.m" "$ROOT/src/ContactTapRecognizerCheck.m"
+run_compiled_check mouse-two-finger-swipe run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MouseTwoFingerSwipe.m" "$ROOT/src/MouseTwoFingerSwipeCheck.m"
 run_compiled_check application-scope run_without_arguments "${OBJC_FLAGS[@]}" -framework Cocoa "$ROOT/src/ApplicationScopeCache.m" "$ROOT/src/ApplicationScopeCacheCheck.m"
 run_compiled_check multitouch-lifecycle run_without_arguments "${OBJC_FLAGS[@]}" -I"$ROOT/src/jitouch/Jitouch" -framework Foundation -framework IOKit -F"$SDKROOT/System/Library/PrivateFrameworks" -framework MultitouchSupport "$ROOT/src/jitouch/Jitouch/MultitouchDeviceLifecycle.m" "$ROOT/src/MultitouchDeviceLifecycleCheck.m"
 run_compiled_check gesture-sequence run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/GestureSequence.m" "$ROOT/src/GestureSequenceCheck.m"
