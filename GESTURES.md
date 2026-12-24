@@ -232,7 +232,7 @@ These go under `[GENERAL]`.
 | `enable-mouse` | `true` or `false` |
 | `enable-trackpad` | `true` or `false` |
 | `dominant-hand` | `left` or `right`; mirrors positional recognition for left-handed use, default `right` |
-| `tap-speed` | Seconds a tap may last, default `0.25` |
+| `tap-speed` | Seconds a tap may last, default `0.25`; a one-finger hold-tap on the trackpad may last 0.15 longer |
 | `trackpad-edge-gesture-depth` | Fraction of the trackpad an edge region reaches inward, up to 0.25; corners span twice this, up to 0.20. Default `0.06` |
 | `haptic-feedback` | `true` requests confirmation for configured trackpad gestures, default `true` |
 | `menu-bar-icon` | `trickpad`, or `sf:` followed by a name from [SF Symbols](https://developer.apple.com/sf-symbols/); default `trickpad` |

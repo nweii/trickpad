@@ -122,7 +122,7 @@ run_compiled_check deferred-tap-cancellation run_without_arguments -fblocks "${O
   "$ROOT/src"/{BindingFeedback,ContactTapRecognizer,ContactOnsetTracker,GestureFeedback,GestureSequence}.m \
   "$ROOT/src"/{HeldKeystrokeLifecycle,HeldModifierLifecycle,InputModifierState,KeyEventSequence}.m \
   "$ROOT/src"/{MouseButtonEventReplacement,MouseButtonLifecycle,MouseClickInteraction,MouseContactFilter}.m \
-  "$ROOT/src"/{TraceRecorder,TrackpadInteraction}.m \
+  "$ROOT/src"/{HoldTapRecognizer,TraceRecorder,TrackpadInteraction}.m \
   "$ROOT/src/jitouch/Jitouch"/{KeyUtility,CursorView,SizeHistory,MultitouchDeviceLifecycle}.m \
   "$ROOT/src/Config.m" "$ROOT/src/ApplicationScopeCache.m" "$ROOT/src/MenuPath.m" \
   "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c"
@@ -143,6 +143,7 @@ run_compiled_check trace-session run_without_arguments "${OBJC_FLAGS[@]}" -frame
 run_compiled_check trace-replay run_trace_replay_check "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/GestureSequence.m" "$ROOT/src/MouseClickInteraction.m" "$ROOT/src/MouseContactFilter.m" "$ROOT/src/TraceReplayCheck.m"
 run_compiled_check trace-analyzer run_trace_analyzer_check -fblocks -fobjc-exceptions -fno-objc-arc -isysroot "$SDKROOT" -framework Foundation "$ROOT/src/TraceAnalyzer.m"
 run_compiled_check trackpad-interaction run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ContactOnsetTracker.m" "$ROOT/src/GestureSequence.m" "$ROOT/src/TrackpadInteraction.m" "$ROOT/src/TrackpadInteractionCheck.m"
+run_compiled_check hold-tap run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ContactOnsetTracker.m" "$ROOT/src/GestureSequence.m" "$ROOT/src/TrackpadInteraction.m" "$ROOT/src/HoldTapRecognizer.m" "$ROOT/src/HoldTapRecognizerCheck.m"
 run_compiled_check system-gesture run_system_gesture_check -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/SystemGestureClaims.m" "$ROOT/src/SystemGestureClaimsCheck.m"
 run_compiled_check binding-mapping run_without_arguments "${OBJC_FLAGS[@]}" -I"$ROOT/third_party/tomlc17" -framework Foundation -framework ApplicationServices -framework Carbon "$ROOT/src/Config.m" "$ROOT/src/MenuPath.m" "$ROOT/src/SystemGestureClaims.m" "$ROOT/third_party/tomlc17/tomlc17.c" "$ROOT/src/BindingMapping.m" "$ROOT/src/BindingMappingCheck.m"
 run_compiled_check binding-feedback run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/BindingFeedback.m" "$ROOT/src/BindingFeedbackCheck.m"
@@ -279,9 +280,6 @@ for gesture in 'One-Fix Left-Tap' 'One-Fix Right-Tap' \
   source_has "dispatchExclusiveTapCommand(@\"$gesture\", TRACKPAD" "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
     gesture_fail "$gesture bypasses shared trackpad tap eligibility"
 done
-source_has 'BOOL anchorRemained = nFingers == 1 && data\[0\]\.identifier == fixId;' \
-  "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
-  gesture_fail "trackpad hold-tap treats full lift as a held anchor"
 source_has 'if (enHanded && result == kTrackpadFixedHoldTapLeft)' \
   "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
   gesture_fail "trackpad fixed hold-taps do not mirror left and right for a left dominant hand"
