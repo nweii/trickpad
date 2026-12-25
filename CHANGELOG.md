@@ -26,6 +26,7 @@
 ### Fixed
 
 - Accept the same finger spacing and movement for one-finger hold-taps across trackpad sizes. Recognize three-finger swipes after the same travel distance on small and large trackpads.
+- Shorten the pause after a click on an app that has stopped responding. Trickpad could hold the click for about 1.5 seconds. An app that is slow to respond may get global bindings instead of its own.
 
 ## 0.14.2
 
