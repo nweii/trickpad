@@ -618,6 +618,7 @@ static CFTypeRef getForemostApp() {
             [(NSString*)titleRef isEqualToString:@"Control Center"]
         ) {
             CFRelease(titleRef);
+            CFRelease(focusedAppRef);
             return NULL;
         }
         CFRelease(titleRef);
@@ -829,8 +830,18 @@ static NSString *copyBundleIdentifierOfAxui(CFTypeRef ref) {
     return [[application bundleIdentifier] copy];
 }
 
+// The longest one Accessibility request may take while resolving candidates. A
+// physical click waits for this lookup inside the event tap, and the system
+// default holds a click over a frozen application for about 1.5 seconds.
+static const float kApplicationLookupTimeoutSeconds = 0.25f;
+
 static NSArray *resolveApplicationCandidates(void) {
     NSMutableArray *applications = [NSMutableArray array];
+
+    // A timeout on the system-wide element applies to the whole process, so it
+    // is restored below: window actions may need longer than a lookup does.
+    if (systemWideElement)
+        AXUIElementSetMessagingTimeout(systemWideElement, kApplicationLookupTimeoutSeconds);
 
     CFTypeRef underMouseAxui = axuiUnderMouse();
     NSString *underMouseRawName = nameOfAxui(underMouseAxui);
@@ -853,6 +864,9 @@ static NSArray *resolveApplicationCandidates(void) {
     [frontmostBundleID release];
     CFSafeRelease(frontmostRawName);
     CFSafeRelease(frontmostWindow);
+
+    if (systemWideElement)
+        AXUIElementSetMessagingTimeout(systemWideElement, 0);
 
     return applications;
 }
