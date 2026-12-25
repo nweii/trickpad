@@ -53,8 +53,9 @@ if (( ! ASSUME_YES )); then
 fi
 
 git merge --ff-only "$REMOTE"
-./scripts/check.sh
-./scripts/build.sh
+# A full passing check leaves a fresh release bundle in build/. A filtered one
+# stops before the build, so an exported filter must not reach it.
+CHECK_FILTER= ./scripts/check.sh
 ./scripts/stop.sh
 ./scripts/start.sh
 
