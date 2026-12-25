@@ -41,15 +41,3 @@ jobs:
 
       - name: Build the development bundle
         run: ./scripts/build.sh --dev
-
-      # Temporary, for this pull request only.
-      - name: Break each guarded thing and confirm a check notices
-        if: always()
-        run: python3 .github/prove.py "$PWD"
-
-      - name: Time the checks from main on the same runner
-        if: always()
-        run: |
-          git worktree add ../main-copy origin/main
-          time ../main-copy/scripts/check.sh | tail -1
-          time ./scripts/check.sh | tail -1

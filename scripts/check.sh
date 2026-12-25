@@ -26,7 +26,7 @@ run_compiled_check() {
   shift 2
 
   [[ -z "$CHECK_FILTER" || "$CHECK_FILTER" == "$name" ]] || return 0
-  while (( ${#${(M)jobstates:#running*}} >= COMPILE_LIMIT )); do sleep 0.05; done
+  while (( ${#${(@M)jobstates:#running*}} >= COMPILE_LIMIT )); do sleep 0.05; done
   work="$(mktemp -d)"
   clang "$@" -o "$work/${name//-/}" >"$work/compiler-output" 2>&1 &
   COMPILE_PIDS+=($!)
