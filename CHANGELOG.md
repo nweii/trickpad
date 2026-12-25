@@ -12,21 +12,25 @@
 
 # Changelog
 
-## Unreleased
+## 0.14.3
+
+Released 2027-01-02.
 
 ### Added
 
-- Bind a gesture on both Magic Mouse and trackpad with `[SHARED]`, or in one app with `[SHARED."App"]`. Override individual gestures in a device table. Earlier builds report `[SHARED]` as an unknown section and skip its bindings.
-- Show shared bindings once under **Mouse and Trackpad** in **Current Gestures**. Show each device's binding and comment separately when one device overrides or turns off a shared binding. Skipped shared lines appear dimmed under **Mouse and Trackpad**.
+- Bind a gesture on both Magic Mouse and trackpad with `[SHARED]`, or in one app with `[SHARED."App"]`, and override individual gestures in a device table. Versions before 0.14.3 skip these bindings.
 
 ### Changed
 
-- Make the binding list narrower with shorter gesture names and macOS key symbols such as ⌘↩ and ⌥⌫. Show notes without parentheses and shorten a note only when it would crowd its action.
+- Make the menu bar bindings list shorter and narrower. This list opens from the row that shows how many bindings are loaded. A binding that is the same on both devices appears once, under **Mouse and Trackpad**, and actions line up in their own column. Rows use shorter gesture names, macOS key symbols, and app names for URL bindings, and show the full URL or note when the pointer rests on a row.
 
 ### Fixed
 
-- Accept the same finger spacing and movement for one-finger hold-taps across trackpad sizes. Recognize three-finger swipes after the same travel distance on small and large trackpads.
+- Make one-finger hold-taps and three-finger swipes work the same way on smaller trackpads, such as those in many MacBooks, as on a Magic Trackpad. On a smaller trackpad, hold-taps worked only with the fingers closer together, and a shorter movement could trigger a swipe.
 - Shorten the pause after a click on an app that has stopped responding. Trickpad could hold the click for about 1.5 seconds. An app that is slow to respond may get global bindings instead of its own.
+- List terminal coding agents under **Manage with Agent** when their folder is added to `PATH` only in `~/.zshrc`, such as the Codex CLI from the ChatGPT app.
+- Stop a single-tap binding with `defer = true` from running after **Reload Settings** or **Turn Trickpad Off** while waiting for a second tap.
+- Speak the text of a `say:` binding even when it matches a built-in action name. Previously, `say:Next Tab` switched tabs instead.
 
 ## 0.14.2
 
@@ -39,7 +43,6 @@ Released 2026-11-30.
 ### Changed
 
 - Group **Manage with Agent** into **Apps** and **Terminal** sections.
-- Shorten the binding list in the menu. A binding that is the same on Magic Mouse and trackpad appears once, each action sits in its own column, and a URL binding names the app that opens it. The full URL appears when the pointer rests on the row.
 
 ### Fixed
 
