@@ -39,7 +39,7 @@ static void checkNormalizedBoundaries(NSSize size) {
                 float r = side ? nextafterf(limits[j], side) : limits[j];
                 float x = r * direction.x, y = r * direction.y;
                 float squared = x * x + y * y;
-                require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, x, y, scale) ==
+                require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, x, y) ==
                         (squared > 0.0036f && squared <= 0.0625f),
                         [NSString stringWithFormat:@"%@ pair at %.2f", name, limits[j]]);
                 require(palmAllowsTap(x, y, scale, YES) == (squared > 0.0036f),
@@ -58,9 +58,10 @@ static void checkPhysicalDistances(NSSize size) {
     NSSize reference = MGTrackpadHoldTapReferenceMillimeters;
     MGTrackpadDistanceScale scale = MGTrackpadHoldTapScale(size);
     NSString *surface = [NSString stringWithFormat:@"%.1f x %.1f", size.width, size.height];
-    require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 34 / size.width, 0, scale) ==
-            (34 <= 0.25 * reference.width),
-            [surface stringByAppendingString:@" 34 mm horizontal pair"]);
+    require(MGTrackpadInteractionContactsFormOneFingerHoldTapPair(0, 0, 50 / size.width, 0, scale),
+            [surface stringByAppendingString:@" 50 mm horizontal pair"]);
+    require(!MGTrackpadInteractionContactsFormOneFingerHoldTapPair(0, 0, 60 / size.width, 0, scale),
+            [surface stringByAppendingString:@" 60 mm horizontal pair"]);
 
     for (size_t i = 0; i < sizeof(directions) / sizeof(directions[0]); i++) {
         // Convert each reference boundary to millimeters, then express that
@@ -71,9 +72,11 @@ static void checkPhysicalDistances(NSSize size) {
             double x = mmX * (1 + side * 0.0001) / size.width;
             double y = mmY * (1 + side * 0.0001) / size.height;
             NSString *name = [NSString stringWithFormat:@"%@ %@ side %+d", surface, directionNames[i], side];
-            require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 0.06 * x, 0.06 * y, scale) == (side > 0),
+            require(MGTrackpadInteractionContactsFormOneFingerHoldTapPair(0, 0, 0.06 * x, 0.06 * y, scale) == (side > 0),
                     [name stringByAppendingString:@" minimum spacing"]);
-            require(MGTrackpadInteractionContactsFormHoldTapPair(0, 0, 0.25 * x, 0.25 * y, scale) == (side < 0),
+            // The limit is 0.35 sideways and 0.25 vertically.
+            double limit = 1 / hypot(directions[i].x / 0.35, directions[i].y / 0.25);
+            require(MGTrackpadInteractionContactsFormOneFingerHoldTapPair(0, 0, limit * x, limit * y, scale) == (side < 0),
                     [name stringByAppendingString:@" maximum spacing"]);
             require(MGTrackpadHoldTapDriftExceeded(sqrt(0.001) * x, sqrt(0.001) * y, 0, 0, scale) == (side > 0),
                     [name stringByAppendingString:@" drift"]);
@@ -220,11 +223,11 @@ int main(void) {
                 @"ordinary fingertips were classified as broad contacts");
         require(!MGTrackpadInteractionContactsAreEligible(palms, 3),
                 @"broad palm contacts were classified as eligible");
-        require(MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.50, 0.60, MGTrackpadNormalizedScale),
+        require(MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.50, 0.60),
                 @"adjacent fingertips were rejected as a hold-tap pair");
-        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.35, 0.60, MGTrackpadNormalizedScale),
+        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.35, 0.60),
                 @"two patches from one palm were accepted as a hold-tap pair");
-        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.70, 0.60, MGTrackpadNormalizedScale),
+        require(!MGTrackpadInteractionContactsFormHoldTapPair(0.30, 0.60, 0.70, 0.60),
                 @"widely separated contacts were accepted as a hold-tap pair");
         MGTrackpadContact ordinaryTapGroup[] = {
             {1, 0.30, 0.60, 8.40},
