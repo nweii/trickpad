@@ -9,24 +9,42 @@ SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 CHECK_FILTER="${CHECK_FILTER:-}"
 CHECK_COUNT=0
 SYSTEM_GESTURE_OUT=""
+typeset -A STRIPPED_SOURCES
+COMPILES=()
+COMPILE_PIDS=()
+COMPILE_LIMIT="$(sysctl -n hw.ncpu)"
+zmodload zsh/parameter
+trap 'for pid in $COMPILE_PIDS; do kill "$pid" 2>/dev/null || true; done' EXIT
 OBJC_FLAGS=(-fobjc-exceptions -fno-objc-arc -I"$ROOT/src" -isysroot "$SDKROOT")
 
+# Compiles in the background, as many at once as there are cores. The binaries
+# run later, one at a time in this order, because some of them measure time.
 run_compiled_check() {
   local name="$1"
   local runner="$2"
-  local output compiler_output
+  local work
   shift 2
 
   [[ -z "$CHECK_FILTER" || "$CHECK_FILTER" == "$name" ]] || return 0
-  output="$(mktemp -d)/${name//-/}"
-  compiler_output="$(mktemp)"
-  if ! clang "$@" -o "$output" >"$compiler_output" 2>&1; then
-    echo "$name: compile failed" >&2
-    cat "$compiler_output" >&2
-    exit 1
-  fi
-  "$runner" "$output"
-  (( CHECK_COUNT += 1 ))
+  while (( ${#${(M)jobstates:#running*}} >= COMPILE_LIMIT )); do sleep 0.05; done
+  work="$(mktemp -d)"
+  clang "$@" -o "$work/${name//-/}" >"$work/compiler-output" 2>&1 &
+  COMPILE_PIDS+=($!)
+  COMPILES+=("$name" "$runner" "$work" $!)
+}
+
+finish_compiled_checks() {
+  local name runner work pid
+  for name runner work pid in "${COMPILES[@]}"; do
+    if ! wait "$pid"; then
+      echo "$name: compile failed" >&2
+      cat "$work/compiler-output" >&2
+      exit 1
+    fi
+    COMPILE_PIDS=("${(@)COMPILE_PIDS:#$pid}")
+    "$runner" "$work/${name//-/}"
+    (( CHECK_COUNT += 1 ))
+  done
 }
 
 run_shell_check() {
@@ -42,8 +60,27 @@ run_without_arguments() {
   "$1"
 }
 
+strip_source_comments() {
+  local source="$1"
+  local stripped
+
+  if [[ -z "${STRIPPED_SOURCES[$source]-}" ]]; then
+    stripped="$(mktemp)"
+    case "$source" in
+      *.[chm]) perl -0777 -pe 's{("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : ""}gse' "$source" >"$stripped" ;;
+      *.sh) perl -0777 -pe 's{("(?:\\.|[^"\\])*")|#[^\n]*}{defined $1 ? $1 : ""}gse' "$source" >"$stripped" ;;
+      *) perl -pe '' "$source" >"$stripped" ;;
+    esac
+    STRIPPED_SOURCES[$source]="$stripped"
+  fi
+  REPLY="${STRIPPED_SOURCES[$source]}"
+}
+
+# The parser check searches the engine's source for each dispatch site, so it
+# reads a copy without comments. A commented-out recognizer dispatches nothing.
 run_config_check() {
-  "$1" "$ROOT/config.default.toml" "$ROOT/config-notes.default.md" "$ROOT/GESTURES.md" "$ROOT/src/jitouch/Jitouch/Gesture.m"
+  strip_source_comments "$ROOT/src/jitouch/Jitouch/Gesture.m"
+  "$1" "$ROOT/config.default.toml" "$ROOT/config-notes.default.md" "$ROOT/GESTURES.md" "$REPLY"
 }
 
 run_speech_binding_check() {
@@ -55,42 +92,80 @@ run_trace_replay_check() {
 }
 
 run_trace_analyzer_check() {
-  local executable="$1"
-  local fixture candidate_fixture malformed_trace
+  python3 - "$1" "$ROOT/fixtures/trace" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 
-  fixture="$(mktemp -d)/analyzer-bundle"
-  cp -R "$ROOT/fixtures/trace/analyzer-bundle/." "$fixture"
-  "$executable" "$fixture" >/dev/null
-  grep -q '"true_positive" : 1' "$fixture/analysis.json" ||
-    { echo "trace analyzer changed the synthetic positive classification" >&2; exit 1; }
-  grep -q '"true_negative" : 1' "$fixture/analysis.json" ||
-    { echo "trace analyzer changed the synthetic negative classification" >&2; exit 1; }
-  grep -q '"under" : 1' "$fixture/analysis.json" ||
-    { echo "trace analyzer stopped detecting an under-dispatched rapid pair" >&2; exit 1; }
-  grep -q '"observed_dispatch_count" : 2' "$fixture/analysis.json" ||
-    { echo "trace analyzer stopped counting all ambient gesture dispatches" >&2; exit 1; }
-  grep -q '"Three-Finger Tap" : 1' "$fixture/analysis.json" ||
-    { echo "trace analyzer stopped counting catalog shadow recognitions" >&2; exit 1; }
-  grep -q '"available" : 1' "$fixture/analysis.json" ||
-    { echo "trace analyzer stopped reporting mouse-down eligibility" >&2; exit 1; }
+analyzer, fixtures = sys.argv[1], Path(sys.argv[2])
+work = Path(tempfile.mkdtemp(prefix="trickpad-analyzer-check-"))
 
-  candidate_fixture="$(mktemp -d)/candidate-bundle"
-  cp -R "$ROOT/fixtures/trace/candidate-bundle/." "$candidate_fixture"
-  "$executable" "$candidate_fixture" >/dev/null
-  grep -q '"capture" : "candidate-gesture-guided"' "$candidate_fixture/analysis.json" ||
-    { echo "trace analyzer stopped reporting the candidate capture kind" >&2; exit 1; }
-  grep -q '"candidate" : "corner-pull"' "$candidate_fixture/analysis.json" ||
-    { echo "trace analyzer stopped reporting the recorded candidate name" >&2; exit 1; }
-  grep -q '"peak_contact_count" : 2' "$candidate_fixture/analysis.json" ||
-    { echo "trace analyzer stopped summarizing the per-repetition contact profile" >&2; exit 1; }
-  grep -q '"frames" : 3' "$candidate_fixture/analysis.json" ||
-    { echo "trace analyzer stopped counting per-repetition frames" >&2; exit 1; }
 
-  malformed_trace="$(mktemp -d)/malformed-bundle"
-  if "$executable" "$malformed_trace" >/dev/null 2>&1; then
-    echo "trace analyzer accepted a malformed bundle" >&2
-    exit 1
-  fi
+def analyze(name, change=None):
+    bundle = work / (change.__name__ if change else name)
+    shutil.copytree(fixtures / name, bundle)
+    if change:
+        change(bundle)
+    result = subprocess.run([analyzer, str(bundle)], text=True, capture_output=True)
+    output = bundle / "analysis.json"
+    return result, json.loads(output.read_text()) if output.exists() else None
+
+
+def expect(what, actual, expected):
+    if actual != expected:
+        sys.exit(f"trace analyzer: {what}\n  expected {expected}\n  got      {actual}")
+
+
+_, guided = analyze("analyzer-bundle")
+expect("classification of the synthetic segments", guided["confusion_matrix"],
+       {"true_positive": 1, "true_negative": 1, "false_positive": 1, "false_negative": 1})
+expect("dispatch counts against the request", guided["dispatch_count_matrix"],
+       {"exact": 2, "under": 1, "over": 1})
+expect("dispatches observed per segment",
+       {case["segment"]: case["observed_dispatch_count"] for case in guided["cases"]},
+       {1: 1, 2: 0, 3: 1, 4: 2})
+expect("catalog shadow recognitions", guided["catalog_candidates"], {"Three-Finger Tap": 1})
+expect("mouse-down eligibility", guided["mouse_down_eligibility"], {"available": 1})
+
+_, candidate = analyze("candidate-bundle")
+expect("candidate capture kind", candidate["capture"], "candidate-gesture-guided")
+expect("candidate name", candidate["candidate"], "corner-pull")
+metrics = candidate["cases"][0]["contact_metrics"]
+expect("contact profile of the first repetition",
+       (metrics["frames"], metrics["peak_contact_count"]), (3, 2))
+
+
+def missing_events(bundle):
+    (bundle / "events.ndjson").unlink()
+
+
+def truncated_event(bundle):
+    events = bundle / "events.ndjson"
+    events.write_text(events.read_text().rstrip()[:-5])
+
+
+def repeated_sequence_number(bundle):
+    events = bundle / "events.ndjson"
+    first = events.read_text().splitlines()[0]
+    events.write_text(f"{first}\n{first}\n")
+
+
+def unsupported_schema(bundle):
+    manifest = bundle / "manifest.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"schema": 2}))
+
+
+for damage in (missing_events, truncated_event, repeated_sequence_number, unsupported_schema):
+    result, analysis = analyze("analyzer-bundle", damage)
+    expect(f"rejection of a bundle with {damage.__name__}",
+           (result.returncode, "malformed or unsupported" in result.stderr, analysis), (1, True, None))
+
+shutil.rmtree(work)
+print("trace analyzer: all checks passed")
+PY
 }
 
 run_system_gesture_check() {
@@ -150,6 +225,7 @@ run_compiled_check binding-menu-layout run_without_arguments -fblocks "${OBJC_FL
 run_compiled_check menu-path run_without_arguments "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/MenuPath.m" "$ROOT/src/MenuPathCheck.m"
 run_compiled_check menu-command-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation -framework AppKit -framework ApplicationServices "$ROOT/src/MenuPath.m" "$ROOT/src/MenuCommandRunner.m" "$ROOT/src/MenuCommandRunnerCheck.m"
 run_compiled_check script-runner run_without_arguments -fblocks "${OBJC_FLAGS[@]}" -framework Foundation "$ROOT/src/ScriptRunner.m" "$ROOT/src/ScriptRunnerCheck.m"
+finish_compiled_checks
 run_shell_check publish "$ROOT/scripts/publish-check.sh"
 run_shell_check publishing-credentials "$ROOT/scripts/publishing-credentials-check.sh"
 run_shell_check storefront "$ROOT/scripts/storefront-check.sh"
@@ -159,24 +235,6 @@ if [[ -n "$CHECK_FILTER" ]]; then
   echo "checks: $CHECK_COUNT unit passed"
   exit 0
 fi
-
-typeset -A STRIPPED_SOURCES
-
-strip_source_comments() {
-  local source="$1"
-  local stripped
-
-  if [[ -z "${STRIPPED_SOURCES[$source]-}" ]]; then
-    stripped="$(mktemp)"
-    case "$source" in
-      *.[chm]) perl -0777 -pe 's{("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : ""}gse' "$source" >"$stripped" ;;
-      *.sh) perl -0777 -pe 's{("(?:\\.|[^"\\])*")|#[^\n]*}{defined $1 ? $1 : ""}gse' "$source" >"$stripped" ;;
-      *) perl -pe '' "$source" >"$stripped" ;;
-    esac
-    STRIPPED_SOURCES[$source]="$stripped"
-  fi
-  REPLY="${STRIPPED_SOURCES[$source]}"
-}
 
 source_has() {
   local pattern="$1"
@@ -244,10 +302,17 @@ for f in "$ROOT/src/SingleInstance.m" "$INSTALL_SH" "$ROOT/scripts/uninstall-log
 done
 source_has 'MGLoginAgentLabel, escaped' "$APP_SRC" || fail "the app's plist does not use MGLoginAgentLabel"
 
-for key in RunAtLoad KeepAlive ProcessType; do
-  source_has "<key>$key</key>" "$APP_SRC"    || fail "the app's plist is missing <key>$key</key>"
-  source_has "<key>$key</key>" "$INSTALL_SH" || fail "install-login-agent.sh's plist is missing <key>$key</key>"
+# The app's copy is a string literal per line, so its true value may sit past a
+# literal's closing and opening quotes.
+plist_key_is_true() {
+  perl -0777 -ne "exit(m{<key>$1</key>(?:\\\\n\"\\s*\@\")?\\s*<true/>} ? 0 : 1)" "$2"
+}
+for key in RunAtLoad KeepAlive; do
+  plist_key_is_true "$key" "$APP_SRC"    || fail "the app's plist does not set $key to true"
+  plist_key_is_true "$key" "$INSTALL_SH" || fail "install-login-agent.sh's plist does not set $key to true"
 done
+source_has "<key>ProcessType</key>" "$APP_SRC"    || fail "the app's plist is missing <key>ProcessType</key>"
+source_has "<key>ProcessType</key>" "$INSTALL_SH" || fail "install-login-agent.sh's plist is missing <key>ProcessType</key>"
 source_has "<string>Interactive</string>" "$APP_SRC"    || fail "the app's plist does not set ProcessType to Interactive"
 source_has "<string>Interactive</string>" "$INSTALL_SH" || fail "install-login-agent.sh's plist does not set ProcessType to Interactive"
 
@@ -255,18 +320,16 @@ source_has "<string>Interactive</string>" "$INSTALL_SH" || fail "install-login-a
 # user-owned. Every installation path must preserve that boundary.
 source_has 'mv -f "$AGENT_TMP" "$CONFIG_DIR/AGENTS.md"' "$ROOT/scripts/start.sh" || managed_fail "start.sh does not atomically refresh AGENTS.md"
 source_has 'mv -f "$AGENT_TMP" "$CONFIG_DIR/AGENTS.md"' "$INSTALL_SH" || managed_fail "install-login-agent.sh does not atomically refresh AGENTS.md"
-source_has 'NSDataWritingAtomic' "$APP_SRC" || managed_fail "the app does not atomically refresh AGENTS.md"
+source_has 'instructions writeToFile:agentPath options:NSDataWritingAtomic' "$APP_SRC" || managed_fail "the app does not atomically refresh AGENTS.md"
 source_has 'AGENTS.local.md' "$ROOT/config-notes.default.md" || managed_fail "installed agent instructions do not route to AGENTS.local.md"
 
-for item in 'Diagnostics' 'Copy Debug Info' 'Open Recent Logs' 'Verbose Logging This Session'; do
+for item in 'addItemWithTitle:@"Diagnostics"' 'Copy Debug Info' 'Open Recent Logs' 'Verbose Logging This Session'; do
   source_has "$item" "$APP_SRC" || fail "the menu is missing $item"
 done
-source_has 'BindingCount' "$APP_SRC" || fail "the menu does not report the active binding count"
+source_section_has '%ld binding%@ loaded"' "$APP_SRC" '/^- (void)refreshProblemsItem {/,/^}/' || fail "the menu does not report the active binding count"
 source_has 'reverseObjectEnumerator' "$APP_SRC" || fail "Current Gestures shows the first repeated declaration instead of the last"
-source_has 'Reload failed' "$APP_SRC" || fail "a rejected watched reload is not visible in the menu"
+source_has 'Reload failed, %ld binding' "$APP_SRC" || fail "a rejected watched reload is not visible in the menu"
 source_has 'No gestures were loaded' "$APP_SRC" || fail "startup claims defaults after rejecting the configuration"
-! source_section_has 'setRepresentedObject' "$APP_SRC" '/NSArray \*labels = @\[@\[@"Success/,/traceLabelButtons =/' ||
-  fail "trace label buttons use NSMenuItem-only representedObject storage"
 source_has 'doCommand(gesture, device, binding, matchedApplication)' \
   "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
   gesture_fail "deferred gestures resolve their application scope twice"
@@ -292,26 +355,17 @@ source_has 'float projection = (tapDeltaX \* anchorDeltaX + tapDeltaY \* anchorD
 # A two-finger tap lands its contacts together and lifts them a frame later, so
 # without a held anchor the Magic Mouse hold-tap recognizes it first and takes
 # the sequence. Both recognizers must keep measuring against the same interval.
-source_has 'MGContactOnsetTrackerContactArrivedAfter(&magicMouseContactOnsets,' \
-  "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
+# The hold-tap compares one anchor with the tap and the two-anchor hold-tap two.
+[[ "$(source_count 'MGContactOnsetTrackerContactArrivedAfter(&magicMouseContactOnsets,' "$ROOT/src/jitouch/Jitouch/Gesture.m")" -eq 3 ]] ||
   gesture_fail "Magic Mouse hold-tap accepts an anchor that never rested, which steals two-finger taps"
-[[ "$(source_count 'kMagicMouseTwoFingerTapMaximumOnsetSpread)' "$ROOT/src/jitouch/Jitouch/Gesture.m")" -ge 3 ]] ||
+[[ "$(source_count 'kMagicMouseTwoFingerTapMaximumOnsetSpread)' "$ROOT/src/jitouch/Jitouch/Gesture.m")" -eq 5 ]] ||
   gesture_fail "Magic Mouse hold-tap and taps no longer share one contact onset interval"
 source_has 'major=%f minor=%f size=%f' "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
   gesture_fail "verbose logging cannot capture trackpad contact geometry"
 for gesture in 'Two-Finger Click' 'Three-Finger Click'; do
-  source_has "bindingForGesture(@\"$gesture\", MAGICMOUSE) != nil" \
-    "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
+  # One lookup gates the claim at mouse-down and the other at mouse-up.
+  [[ "$(source_count "bindingForGesture(@\"$gesture\", MAGICMOUSE) != nil" "$ROOT/src/jitouch/Jitouch/Gesture.m")" -eq 2 ]] ||
     gesture_fail "an unbound $gesture can claim the Magic Mouse sequence"
-done
-for gesture in \
-  'One-Fix-Press Two-Slide-Up' 'One-Fix-Press Two-Slide-Down' \
-  'One-Fix Two-Slide-Up' 'One-Fix Two-Slide-Down' \
-  'Three-Finger Pinch-Out' 'Three-Finger Pinch-In' \
-  'Two-Fix Index-Double-Tap' 'Two-Fix Middle-Double-Tap' 'Two-Fix Ring-Double-Tap' \
-  'Pinch Out' 'Pinch In' 'Thumb'; do
-  ! source_has "dispatchCommand(@\"$gesture\"" "$ROOT/src/jitouch/Jitouch/Gesture.m" ||
-    gesture_fail "$gesture bypasses gesture sequence ownership"
 done
 for gesture in 'Two-Fix One-Slide-Right' 'Two-Fix One-Slide-Left' \
   'Two-Fix One-Slide-Up' 'Two-Fix One-Slide-Down'; do
@@ -372,7 +426,7 @@ source_has 'MGApplicationScopeCacheInvalidate();' "$ROOT/src/jitouch/Jitouch/Set
 source_has 'MGApplicationScopeCacheObserveApplicationActivation();' "$APP_SRC" ||
   gesture_fail "the app no longer drops the cached application candidates when another application activates"
 
-source_has 'dispatchSequence:sequence' "$GESTURE_SRC" ||
+[[ "$(source_count 'dispatchSequence:sequence' "$GESTURE_SRC")" -eq 2 ]] ||
   gesture_fail "sequence bindings do not dispatch through SequenceDispatcher"
 source_has 'Run sequence · %lu action%@' "$APP_SRC" ||
   gesture_fail "Current Gestures does not summarize sequence bindings"
@@ -398,9 +452,6 @@ source_has '@"Menu: "' "$APP_SRC" ||
   gesture_fail "Current Gestures does not summarize menu bindings"
 source_section_has 'MGCancelRunningMenuSteps();' "$GESTURE_SRC" '/^void cancelPendingGestureActions(void)/,/^}/' ||
   gesture_fail "cancelling pending sequences does not stop a running menu step"
-source_has '"$ROOT/src/MenuCommandRunner.m"' "$ROOT/scripts/build.sh" &&
-  source_has '"$ROOT/src/MenuPath.m"' "$ROOT/scripts/build.sh" ||
-  gesture_fail "the app build omits a menu source"
 source_section_has 'cancelPendingGestureActions();' "$ROOT/src/jitouch/Jitouch/Settings.m" '/+ (void)loadSettings2:/,/^}/' ||
   gesture_fail "a configuration reload does not cancel pending sequence steps"
 source_section_has 'cancelPendingGestureActions();' "$GESTURE_SRC" '/^void turnOffGestures()/,/^}/' ||

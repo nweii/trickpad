@@ -34,11 +34,10 @@ jobs:
           sw_vers
           xcodebuild -version
 
-      - name: Build the release bundle
-        run: ./scripts/build.sh
+      # check.sh finishes by building the release bundle and failing on any
+      # compiler warning, so the release build needs no step of its own.
+      - name: Run the checks and build the release bundle
+        run: ./scripts/check.sh
 
       - name: Build the development bundle
         run: ./scripts/build.sh --dev
-
-      - name: Run the checks
-        run: ./scripts/check.sh
