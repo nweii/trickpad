@@ -1366,11 +1366,20 @@ int main(void) {
         if (bindingFor(s, @"MagicMouseCommands", @"Two-Swipe-Any") == nil)
             fail(@"mouse bare swipe slug binds its family name", @"a binding", @"missing");
 
+        s = parse(@"[mouse]\ntwo-finger-swipe-up = tab\ntwo-finger-swipe-down = escape\n");
+        g = bindingFor(s, @"MagicMouseCommands", @"Two-Swipe-Up");
+        if ([[g objectForKey:@"KeyCode"] intValue] != 48)
+            fail(@"mouse two-finger swipe up binds", @48, [g objectForKey:@"KeyCode"]);
+        g = bindingFor(s, @"MagicMouseCommands", @"Two-Swipe-Down");
+        if ([[g objectForKey:@"KeyCode"] intValue] != 53)
+            fail(@"mouse two-finger swipe down binds", @53, [g objectForKey:@"KeyCode"]);
+
         // Dispatch resolves the recognized direction first and consults this
         // mapping only when no binding names it. Every directional swipe in
         // the vocabulary must reach a family name its own device also exposes.
         if (![[Config directionlessGestureName:@"One-Swipe-Left"] isEqualToString:@"One-Swipe-Any"] ||
             ![[Config directionlessGestureName:@"Two-Swipe-Right"] isEqualToString:@"Two-Swipe-Any"] ||
+            ![[Config directionlessGestureName:@"Two-Swipe-Down"] isEqualToString:@"Two-Swipe-Any"] ||
             ![[Config directionlessGestureName:@"Three-Swipe-Up"] isEqualToString:@"Three-Swipe-Any"] ||
             ![[Config directionlessGestureName:@"Four-Swipe-Down"] isEqualToString:@"Four-Swipe-Any"])
             fail(@"directional swipes map to their family name",
