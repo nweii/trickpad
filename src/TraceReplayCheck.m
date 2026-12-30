@@ -16,6 +16,7 @@ int main(int argc, const char *argv[]) {
             [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]]
             options:0 error:nil];
         require([[fixture objectForKey:@"schema"] isEqual:@1], @"unsupported replay fixture");
+        require([[fixture objectForKey:@"cases"] count] > 0, @"the replay fixture has no cases");
         for (NSDictionary *testCase in [fixture objectForKey:@"cases"]) {
             MGMouseClickInteraction click;
             MGMouseClickInteractionInitialize(&click);
@@ -46,6 +47,8 @@ int main(int argc, const char *argv[]) {
                     require(result == [[event objectForKey:@"expect"] boolValue], [testCase objectForKey:@"name"]);
                 } else if ([type isEqualToString:@"lift"])
                     MGGestureSequenceFinishFrame(&sequence, 0);
+                else
+                    require(NO, [@"unknown replay event type " stringByAppendingString:type]);
             }
         }
         printf("trace replay: all checks passed\n");
