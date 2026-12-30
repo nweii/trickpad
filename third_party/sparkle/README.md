@@ -1,10 +1,10 @@
 # Sparkle
 
-Trickpad vendors `Sparkle.framework` from the official 2.9.5 release of
+Trickpad vendors `Sparkle.framework` from the official 2.9.6 release of
 https://github.com/sparkle-project/Sparkle.
 
-Source archive: `Sparkle-2.9.5.tar.xz`
-SHA-256: `015336b601493e05c237964954bff6191370003d94edefe663724c88840d73cc`
+Source archive: `Sparkle-2.9.6.tar.xz`
+SHA-256: `52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192`
 
 Sparkle is MIT-licensed. Its license is included in this folder.
 
