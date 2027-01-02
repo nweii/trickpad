@@ -80,8 +80,12 @@ BOOL MGTrackpadInteractionContactsAreEligible(const float *majorAxes,
 BOOL MGTrackpadInteractionContactsFormHoldTapPair(float firstX,
                                                   float firstY,
                                                   float secondX,
-                                                  float secondY,
-                                                  MGTrackpadDistanceScale scale);
+                                                  float secondY);
+BOOL MGTrackpadInteractionContactsFormOneFingerHoldTapPair(float firstX,
+                                                           float firstY,
+                                                           float secondX,
+                                                           float secondY,
+                                                           MGTrackpadDistanceScale scale);
 BOOL MGTrackpadInteractionContactsFormTapGroup(const MGTrackpadContact *contacts,
                                                int contactCount);
 BOOL MGTrackpadInteractionFiveFingerContactsAreEligible(const float *majorAxes,

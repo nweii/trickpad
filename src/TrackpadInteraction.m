@@ -6,6 +6,9 @@ static const float kTrackpadBroadContactMajorAxis = 10.5;
 static const float kTrackpadThumbMaximumY = 0.35;
 static const float kTrackpadHoldTapMinimumDistanceSquared = 0.0036;
 static const float kTrackpadHoldTapMaximumDistanceSquared = 0.0625;
+// Lets a one-finger hold-tap reach 0.35 sideways, about 55 mm, where the
+// shared limit is 0.25.
+static const double kTrackpadOneFingerHoldTapSidewaysRatio = 0.25 / 0.35;
 static const float kTrackpadPalmPatchMaximumDistanceSquared = 0.0036;
 static const float kTrackpadTapGroupMaximumDistanceSquared = 0.16;
 static const float kTrackpadTapGroupThumbMaximumDistanceSquared = 0.4225;
@@ -119,11 +122,26 @@ BOOL MGTrackpadInteractionContactsAreEligible(const float *majorAxes,
 BOOL MGTrackpadInteractionContactsFormHoldTapPair(float firstX,
                                                   float firstY,
                                                   float secondX,
-                                                  float secondY,
-                                                  MGTrackpadDistanceScale scale) {
-    float distanceSquared = contactDistanceSquared(firstX - secondX, firstY - secondY, scale);
+                                                  float secondY) {
+    float distanceSquared = contactDistanceSquared(firstX - secondX, firstY - secondY,
+                                                   MGTrackpadNormalizedScale);
     return distanceSquared > kTrackpadHoldTapMinimumDistanceSquared &&
            distanceSquared <= kTrackpadHoldTapMaximumDistanceSquared;
+}
+
+// Fingers spread farther apart sideways than up and down, so the limit is an
+// ellipse. Its height keeps a thumb resting below the fingers from pairing
+// with a tap above it.
+BOOL MGTrackpadInteractionContactsFormOneFingerHoldTapPair(float firstX,
+                                                           float firstY,
+                                                           float secondX,
+                                                           float secondY,
+                                                           MGTrackpadDistanceScale scale) {
+    float dx = firstX - secondX;
+    float dy = firstY - secondY;
+    MGTrackpadDistanceScale sideways = {scale.x * kTrackpadOneFingerHoldTapSidewaysRatio, scale.y};
+    return contactDistanceSquared(dx, dy, scale) > kTrackpadHoldTapMinimumDistanceSquared &&
+           contactDistanceSquared(dx, dy, sideways) <= kTrackpadHoldTapMaximumDistanceSquared;
 }
 
 BOOL MGTrackpadInteractionContactsFormTapGroup(const MGTrackpadContact *contacts,

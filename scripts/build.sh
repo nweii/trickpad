@@ -219,6 +219,7 @@ clang \
   "$ROOT/src/DeferredGestureDispatcher.m" \
   "$ROOT/src/GestureFeedback.m" \
   "$ROOT/src/GestureSequence.m" \
+  "$ROOT/src/HoldTapRecognizer.m" \
   "$ROOT/src/InputModifierState.m" \
   "$ROOT/src/HeldKeystrokeLifecycle.m" \
   "$ROOT/src/HeldModifierLifecycle.m" \

@@ -45,6 +45,7 @@
 #import "ScriptRunner.h"
 #import "SequenceDispatcher.h"
 #import "TraceRecorder.h"
+#import "HoldTapRecognizer.h"
 #import "TrackpadInteraction.h"
 
 static const NSString* deviceTypeName[] = {@"trackpad", @"magicmouse", @"charrec"};
@@ -393,6 +394,8 @@ static const float kMagicMouseRightFrontTapKeepMinY = 0.74f;
 static const double kMagicMouseRightFrontTapMaxDuration = 0.21;
 static const double kMagicMouseRightFrontTapMaxMove = 0.00075;
 static const double kTrackpadSimultaneousTapMaximumOnsetSpread = 0.05;
+// A held finger marks the tap as deliberate, so it may last longer than tap-speed.
+static const double kTrackpadHoldTapExtraDuration = 0.15;
 
 static BOOL trackpadContactsArrivedTogether(const Finger *data, int contactCount,
                                             double maximumSpread) {
@@ -3174,7 +3177,7 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
         for (int i = 0; i < anchorCount && tapIndex >= 0; i++) {
             tapFormsPair |= MGTrackpadInteractionContactsFormHoldTapPair(
                 data[tapIndex].px, data[tapIndex].py,
-                recognizer->anchorX[i], recognizer->anchorY[i], MGTrackpadNormalizedScale);
+                recognizer->anchorX[i], recognizer->anchorY[i]);
         }
         int tapPosition = tapIndex < 0 ? kTrackpadFixedHoldTapNoPosition :
             trackpadFixedHoldTapPosition(data, tapIndex, recognizer);
@@ -3220,75 +3223,24 @@ static void gestureTrackpadFixedHoldTap(const Finger *data, int nFingers,
 
 static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double timestamp,
                                         MGTrackpadDistanceScale scale) {
-    static double sttime = -1;
-    static float fing[2][2];
-    static int step = 0;
-    static double restTime = -1;
-    static int fixId;
-    static float avgx, avgy;
-    static BOOL isLeftTap;
+    static MGHoldTapRecognizer recognizer;
 
-    if (nFingers == 0) {
-        restTime = -1;
-    }
-
-    if (step == 0 && nFingers == 1) {
-        step = 1;
-        fixId = data[0].identifier;
-        sttime = -1;
-        if (restTime < 0)
-            restTime = timestamp;
-    } else if (step == 1) {
-        if (nFingers == 2) {
-            if (timestamp - restTime >= 0.06 &&
-                (!enCharRegTP || fabs(data[0].px - data[1].px) <= charRegIndexRingDistance) &&
-                MGTrackpadInteractionContactsFormHoldTapPair(
-                    data[0].px, data[0].py, data[1].px, data[1].py, scale)) {
-                if (sttime < 0)
-                    sttime = timestamp;
-                if ((data[0].identifier == fixId || data[0].size > stvt / 10) &&
-                   (data[1].identifier == fixId || data[1].size > stvt / 10)) {
-                    step = 2;
-                    avgx = (data[0].px + data[1].px) / 2;
-                    avgy = (data[0].py + data[1].py) / 2;
-                    fing[0][0] = data[0].px;
-                    fing[0][1] = data[0].py;
-                    fing[1][0] = data[1].px;
-                    fing[1][1] = data[1].py;
-                    int anchorIndex = data[0].identifier == fixId ? 0 : 1;
-                    isLeftTap = enHanded ^ (avgy - data[anchorIndex].py < data[anchorIndex].px - avgx);
-                }
-            } else
-                step = 0;
-        } else if (nFingers == 1) {
-            sttime = -1;
-            fixId = data[0].identifier;
-        } else
-            step = 0;
-    } else if (step == 2) {
-        if (nFingers <= 1) {
-            if (timestamp - sttime > clickSpeed) {
-                step = 0;
-            } else {
-                BOOL anchorRemained = nFingers == 1 && data[0].identifier == fixId;
-                if (anchorRemained) {
-                    if (isLeftTap)
-                        dispatchExclusiveTapCommand(@"One-Fix Left-Tap", TRACKPAD, kGestureOwnerHoldTap);
-                    else
-                        dispatchExclusiveTapCommand(@"One-Fix Right-Tap", TRACKPAD, kGestureOwnerHoldTap);
-                }
-            }
-            step = 0;
-        } else if (nFingers == 2) {
-            if (MGTrackpadHoldTapDriftExceeded(data[0].px, data[0].py, fing[0][0], fing[0][1], scale) ||
-                MGTrackpadHoldTapDriftExceeded(data[1].px, data[1].py, fing[1][0], fing[1][1], scale))
-                step = 0;
-        } else {
-            step = 0;
-        }
-    }
+    MGTrackpadContact contacts[2];
+    for (int i = 0; i < MIN(nFingers, 2); i++)
+        contacts[i] = (MGTrackpadContact){data[i].identifier, data[i].px, data[i].py, data[i].majorAxis};
+    // Sharing the two-finger tap's onset interval keeps one pair of contacts
+    // from reading as both an immediate hold-tap and a two-finger tap.
+    MGHoldTapResult result = MGHoldTapRecognizerUpdate(
+        &recognizer, contacts, nFingers, timestamp, kTrackpadSimultaneousTapMaximumOnsetSpread,
+        clickSpeed + kTrackpadHoldTapExtraDuration, scale);
+    if (result == MGHoldTapNone)
+        return;
+    // The callback mirrors x before recognition for a left dominant hand.
+    if ((result == MGHoldTapLeft) != (enHanded != 0))
+        dispatchExclusiveTapCommand(@"One-Fix Left-Tap", TRACKPAD, kGestureOwnerHoldTap);
+    else
+        dispatchExclusiveTapCommand(@"One-Fix Right-Tap", TRACKPAD, kGestureOwnerHoldTap);
 }
-
 
 static void gestureTrackpadSwipeThreeFingers(const Finger *data, int nFingers,
                                               MGTrackpadDistanceScale scale) {
