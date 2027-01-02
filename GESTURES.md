@@ -60,9 +60,11 @@ Hold gestures are named by where the fingers sit: `hold-left-tap-right` holds on
 | `one-finger-swipe` | Swipe with one finger, either direction |
 | `one-finger-swipe-left` | Swipe left with one finger |
 | `one-finger-swipe-right` | Swipe right with one finger |
-| `two-finger-swipe` | Swipe with two fingers, either direction |
+| `two-finger-swipe` | Swipe with two fingers, any direction |
 | `two-finger-swipe-left` | Swipe left with two fingers |
 | `two-finger-swipe-right` | Swipe right with two fingers |
+| `two-finger-swipe-up` | Swipe up with two fingers |
+| `two-finger-swipe-down` | Swipe down with two fingers |
 | `three-finger-swipe` | Swipe with three fingers, any direction |
 | `three-finger-swipe-left` | Swipe left with three fingers |
 | `three-finger-swipe-right` | Swipe right with three fingers |

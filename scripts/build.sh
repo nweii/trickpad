@@ -228,6 +228,7 @@ clang \
   "$ROOT/src/MouseButtonEventReplacement.m" \
   "$ROOT/src/MouseButtonLifecycle.m" \
   "$ROOT/src/MouseContactFilter.m" \
+  "$ROOT/src/MouseTwoFingerSwipe.m" \
   "$ROOT/src/MouseClickInteraction.m" \
   "$SRC_ROOT/MultitouchDeviceLifecycle.m" \
   "$ROOT/src/ContactOnsetTracker.m" \
